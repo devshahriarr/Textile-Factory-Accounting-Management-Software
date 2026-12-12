@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FCM factory prototype</title>
+<meta name="claude:search" content="A clickable prototype of an accounting, stock and sales system for a home-textile factory. Switch between owner, accounts and salesman roles and between English and Bangla, make a sales invoice by scanning unit barcodes, share it on WhatsApp, approve invoice edits, record production with barcode labels, look up any unit's history and see profit per product. Looks like an ERP or point-of-sale back office with a dark sidebar and dashboard.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#ffffff,#202428);--soft:light-dark(#f1f3f5,#282d32);--ink:light-dark(#0d0f11,#eef1f3);--mut:light-dark(#55606a,#9ba5ae);--line:light-dark(#e1e5e9,#30363c);--side:#0d0f11;--acc:#e8251a;--accs:light-dark(#fde7e5,#3a1d1b);--ok:light-dark(#17703f,#57c98f);--oks:light-dark(#e2f3e9,#183526)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,"Noto Sans Bengali",system-ui,sans-serif;overflow-x:clip}
+:lang(bn) body,body.bn{font-family:"Noto Sans Bengali",Inter,system-ui,sans-serif}
+h1,h2,h3{font-family:"Inter Tight","Noto Sans Bengali",Inter,sans-serif;line-height:1.1;margin:0}
+button,select,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100%}
+.side{background:var(--side);color:#e9edf0;padding:18px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh;overflow:auto}
+.brand{display:flex;gap:10px;align-items:center;padding:4px 8px 18px}
+.logo{width:36px;height:36px;border-radius:9px;background:var(--acc);display:grid;place-items:center;font:700 15px "Inter Tight";color:#fff}
+.brand b{display:block;font:700 17px "Inter Tight";letter-spacing:.2px}
+.brand small{color:#9aa4ad;font-size:12.5px}
+.nav{display:flex;align-items:center;gap:10px;text-decoration:none;width:100%;min-height:42px;padding:8px 12px;border:0;border-radius:8px;background:none;color:#c9d0d6;text-align:start;cursor:pointer}
+.nav:hover{background:#1c2024;color:#fff}
+.nav.on{background:#fff;color:#0d0f11;font-weight:600}
+.nav svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.badge{margin-inline-start:auto;background:var(--acc);color:#fff;border-radius:99px;font-size:12px;font-weight:600;padding:1px 8px}
+.side .foot{margin-top:auto;color:#7d8790;font-size:12.5px;padding:12px 8px 0}
+.main{display:flex;flex-direction:column;min-height:100vh}
+.top{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:12px clamp(16px,3vw,32px);background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.top .who{display:flex;gap:8px;align-items:center;margin-inline-start:auto;flex-wrap:wrap}
+.top label{color:var(--mut);font-size:13px}
+.menu{display:none}
+select,input,textarea{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:42px;font-size:16px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:none;padding:8px 12px;min-height:40px;cursor:pointer}
+.seg button.on{background:var(--ink);color:var(--panel)}
+.btn{border:1px solid var(--ink);background:var(--ink);color:var(--panel);border-radius:8px;padding:9px 16px;min-height:44px;cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:8px;text-decoration:none}
+.btn.ghost{background:none;color:var(--ink);border-color:var(--line)}
+.btn.red{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.wa{background:#1f9d55;border-color:#1f9d55;color:#fff}
+.btn.sm{min-height:36px;padding:6px 12px;font-size:14px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.page{padding:clamp(16px,3vw,32px);display:grid;gap:20px;max-width:1240px;width:100%}
+.head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:end;justify-content:space-between}
+.head h1{font-size:clamp(26px,3.2vw,38px)}
+.note{color:var(--mut);font-size:13px}
+.card{background:var(--panel);border-radius:12px;padding:18px;border:1px solid var(--line)}
+.card h2{font-size:18px;margin-bottom:12px}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border-radius:12px;overflow:hidden;border:1px solid var(--line)}
+.kpi{background:var(--panel);padding:16px 18px}
+.kpi span{color:var(--mut);font-size:13.5px}
+.kpi b{display:block;font:700 clamp(22px,2.6vw,30px)/1.15 "Inter Tight","Noto Sans Bengali";margin-top:4px}
+.kpi.hero{background:var(--ink);color:var(--panel)}
+.kpi.hero span{color:light-dark(#b8c0c7,#4c555d)}
+.up{color:var(--ok)}.dn{color:var(--acc)}
+.bars{display:flex;align-items:end;gap:6px;height:180px;padding-top:8px}
+.bars div{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:end}
+.bars i{display:block;width:100%;background:light-dark(#b9c2ca,#3d454d);border-radius:4px 4px 0 0;min-height:2px}
+.bars div.now i{background:var(--acc)}
+.bars small{font-size:12px;color:var(--mut)}
+.hrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) auto;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.hrow:last-child{border-bottom:0}
+.track{height:12px;background:var(--soft);border-radius:99px;overflow:hidden}
+.track i{display:block;height:100%;background:var(--ink);border-radius:99px}
+.track i.acc{background:var(--acc)}
+.track i.ok{background:var(--ok)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:start;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mut);font-weight:500}
+td.r,th.r{text-align:end;white-space:nowrap}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--soft)}
+.scroll{overflow-x:auto}
+.pill{display:inline-block;border-radius:99px;padding:2px 10px;font-size:12.5px;font-weight:600;background:var(--soft);white-space:nowrap}
+.pill.ok{background:var(--oks);color:var(--ok)}
+.pill.warn{background:var(--accs);color:var(--acc)}
+.list{display:grid;gap:8px}
+.li{display:flex;gap:10px;justify-content:space-between;align-items:center;padding:10px 12px;background:var(--soft);border-radius:8px;flex-wrap:wrap}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px dashed var(--line);background:var(--soft);border-radius:6px;padding:4px 8px;font:500 12.5px/1.3 ui-monospace,Menlo,monospace;cursor:pointer}
+.chip.sm{cursor:default;border-style:solid}
+.scan{display:flex;gap:8px;flex-wrap:wrap}
+.scan input{flex:1 1 220px;font-family:ui-monospace,Menlo,monospace}
+.lock{display:inline-flex;gap:6px;align-items:center;color:var(--acc);font-size:13px;font-weight:500}
+.tot{display:grid;gap:6px;max-width:380px;margin-inline-start:auto}
+.tot div{display:flex;justify-content:space-between;gap:12px}
+.tot .g{font:700 22px "Inter Tight","Noto Sans Bengali";border-top:2px solid var(--ink);padding-top:8px}
+.ok-banner{display:flex;gap:14px;align-items:center;background:var(--oks);color:var(--ok);border-radius:12px;padding:18px;font-weight:600}
+.ok-banner svg{width:34px;height:34px;flex:none}
+.labels{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.label{background:#fff;color:#000;border-radius:6px;padding:10px;border:1px solid #ccd3d9;font-size:12px}
+.label b{display:block;font-size:13px}
+.bc{width:100%;height:42px;display:block;margin:6px 0 4px}
+.bc rect{fill:#000}
+.tl{display:grid;gap:0;margin-top:6px}
+.tl div{display:grid;grid-template-columns:22px minmax(0,1fr);gap:12px;padding-bottom:16px;position:relative}
+.tl div::before{content:"";position:absolute;left:10px;top:20px;bottom:0;width:2px;background:var(--line)}
+.tl div:last-child::before{display:none}
+.tl i{width:22px;height:22px;border-radius:50%;background:var(--ink);display:block;margin-top:2px}
+.tl i.acc{background:var(--acc)}
+.tl i.ok{background:var(--ok)}
+.tl p{margin:0}
+.step{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,2fr) minmax(90px,auto);gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.step.sum{font-weight:700;border-bottom:2px solid var(--ink)}
+.step.net{font:700 18px "Inter Tight","Noto Sans Bengali";border:0}
+.form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:end}
+.form label{display:grid;gap:4px;font-size:13px;color:var(--mut)}
+.modal{position:fixed;inset:0;background:rgba(10,12,14,.55);display:none;place-items:center;padding:16px;z-index:20}
+.modal.show{display:grid}
+.modal .card{width:min(720px,100%);max-height:90vh;overflow:auto}
+.inv-doc{background:#fff;color:#111;border-radius:8px;padding:22px;border:1px solid #d9dee3}
+.inv-doc table td,.inv-doc table th{border-color:#e4e7ea;color:#111}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:12px 18px;border-radius:10px;font-weight:500;display:none;z-index:30;max-width:calc(100% - 32px)}
+.toast.err{background:var(--acc);color:#fff}
+.toast.show{display:block}
+.diff{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 14px;font-size:14px}
+.diff s{color:var(--mut)}
+@media(max-width:860px){.app{grid-template-columns:minmax(0,1fr)}.side{position:fixed;inset:0 auto 0 0;width:250px;z-index:15;transform:translateX(-100%);transition:transform .2s}.side.open{transform:none}.menu{display:inline-flex}.g2,.g3{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}.stack td.r{text-align:start}.hrow{grid-template-columns:minmax(0,1fr) auto}.hrow .track{grid-column:1/-1;grid-row:2}.step{grid-template-columns:minmax(0,1fr) auto}.step .track{grid-column:1/-1;grid-row:2}}
+</style>
+<div class="app">
+  <aside class="side" id="side">
+    <div class="brand"><div class="logo">FCM</div><div><b id="coName">Sample Home Textiles</b><small id="coSub">Factory accounting &amp; management</small></div></div>
+    <nav id="nav"></nav>
+    <div class="foot" id="sideFoot">Prototype · sample data</div>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <button class="btn ghost sm menu" id="menuBtn" aria-label="Menu">☰</button>
+      <span class="note" id="dateNote"></span>
+      <div class="who">
+        <label for="role" id="roleLbl">Signed in as</label>
+        <select id="role"><option value="owner">Owner</option><option value="accounts">Accounts Executive</option><option value="salesman">Salesman</option></select>
+        <div class="seg" role="group" aria-label="Language"><button id="lEn" class="on">EN</button><button id="lBn">বাংলা</button></div>
+        <button class="btn ghost sm" id="resetBtn">Reset demo</button>
+      </div>
+    </header>
+    <main class="page" id="view"></main>
+  </div>
+</div>
+<div class="modal" id="modal"><div class="card" id="modalBody"></div></div>
+<div class="toast" id="toast"></div>
+<script>
+new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true});
+{
+const T={
+en:{co:'Sample Home Textiles',sub:'Factory accounting & management',foot:'Prototype · sample data for demonstration',dashboard:'Dashboard',sale:'New sale',invoices:'Invoices',profit:'Product profit',parties:'Customers & suppliers',production:'Stock & production',lookup:'Unit lookup',approvals:'Approvals',log:'Activity log',roleLbl:'Signed in as',owner:'Owner',accounts:'Accounts Executive',salesman:'Salesman',reset:'Reset demo',today:'Sales today',month:'Sales this month',gp:'Gross profit this month',cash:'Cash in hand',recv:'Customers owe you',pay:'You owe suppliers',daily:'Daily sales, last 14 days',top:'Most profitable products this month',low:'Low stock',pending:'Waiting for your approval',none:'Nothing pending',recent:'Recent invoices',customer:'Customer',wholesale:'Wholesale',retail:'Retail',scan:'Scan or type a barcode',add:'Add',orpick:'Or pick a product',qty:'Qty',price:'Price',disc:'Discount',total:'Total',item:'Item',serials:'Barcodes',subtotal:'Subtotal',invdisc:'Invoice discount %',grand:'Grand total',payment:'Payment',paycash:'Paid in cash',paycredit:'On credit (due)',confirm:'Confirm invoice',locked:'Discount locked: needs permission',empty:'Scan a barcode or pick a product to start.',try:'Try scanning:',done:'Invoice confirmed',wa:'Share on WhatsApp',view:'View invoice',stockdone:'Stock, customer ledger and profit report updated automatically.',no:'No.',date:'Date',status:'Status',ver:'Ver.',edit:'Edit',reqedit:'Request edit',confirmed:'Confirmed',editreq:'Edit requested',reason:'Reason',save:'Save',cancel:'Cancel',close:'Close',approve:'Approve',reject:'Reject',ownreq:'You made this request, so another approver (the Owner) must approve it.',oldt:'Old total',newt:'New total',selfapp:'Edit applied at once: you have approval rights. Logged as self-approved.',sentapp:'Edit request sent to the Owner for approval.',units:'Units sold',margin:'Margin',profitc:'Profit',perunit:'per piece',sortby:'Sort by',netTitle:'From sales to net profit, this month',sales:'Sales',cogs:'Production cost of goods sold',gross:'Gross profit',rent:'Factory rent',elec:'Electricity',admin:'Office salaries',van:'Van and transport',net:'Net profit',type:'Type',supplier:'Supplier',both:'Customer & supplier',phone:'Phone',bal:'Balance',owesyou:'owes you',youowe:'you owe',ledger:'Ledger',debit:'Debit',credit:'Credit',desc:'Details',fabric:'Fabric in warehouse',kg:'kg',avgcost:'Avg cost / kg',fg:'Finished goods in stock',instock:'In stock',record:"Record today's production",product:'Product',recbtn:'Record and make labels',fabneed:'Fabric to issue',labels:'Barcode labels ready to print',more:'more',lookupHint:'Scan any finished piece to see its full history.',find:'Find',made:'Made in factory',sold:'Sold',unitcost:'Production cost',soldto:'Sold to',soldat:'Sold at',stillin:'Still in the warehouse, ready to sell',invan:'Loaded in the delivery van',notfound:'Unknown barcode',already:'Already sold on',incart:'Already in this invoice',nostock:'Not enough stock for',nofab:'Not enough fabric',time:'Time',user:'User',action:'Action',reqby:'Requested by',ownonly:'You see only your own invoices and customers.',mine:'My sales today',mymonth:'My sales this month',reorder:'reorder level',outsourced:'outsourced',labour:'labour',paid:'Paid',due:'Due',billto:'Bill to',thanks:'Thank you for your business.',invoice:'Invoice',costHidden:'Cost and profit are hidden for your role.',profitHint:'Every sale is costed automatically: fabric by kg, workers’ salaries and factory overheads.',top1:'earns the most:',mostUnits:'sells the most pieces',butOnly:'but earns only',each:'each',none2:'No invoices yet.',approvalsHint:'Edits to confirmed invoices wait here. Nothing changes in the books until approved.',logHint:'Every action is recorded with user and time. Nobody can change or delete this log.',prodHint:'Fabric is issued by kg; each finished piece gets its own barcode.',opening:'Opening balance',receipt:'Payment received',payment2:'Payment made',purchase:'Purchase bill',edited:'Invoice edited',tryUnits:'Try:',set:'set',pick:'Choose…',waMsg:(n,no,t)=>`Dear ${n}, your invoice ${no} for ${t} is ready. View it here: https://fcm.example/i/${no.slice(-5)}x7Qk (sample link). Thank you.`},
+bn:{co:'নমুনা হোম টেক্সটাইল',sub:'ফ্যাক্টরি হিসাব ও ব্যবস্থাপনা',foot:'প্রোটোটাইপ · প্রদর্শনের জন্য নমুনা ডেটা',dashboard:'ড্যাশবোর্ড',sale:'নতুন বিক্রি',invoices:'ইনভয়েস',profit:'পণ্যভিত্তিক লাভ',parties:'ক্রেতা ও সরবরাহকারী',production:'স্টক ও উৎপাদন',lookup:'পণ্য খুঁজুন',approvals:'অনুমোদন',log:'কার্যক্রম লগ',roleLbl:'লগইন করা আছে',owner:'মালিক',accounts:'অ্যাকাউন্টস এক্সিকিউটিভ',salesman:'সেলসম্যান',reset:'ডেমো রিসেট',today:'আজকের বিক্রি',month:'এই মাসের বিক্রি',gp:'এই মাসের মোট লাভ',cash:'হাতে নগদ',recv:'ক্রেতাদের কাছে পাওনা',pay:'সরবরাহকারীদের দেনা',daily:'দৈনিক বিক্রি, গত ১৪ দিন',top:'এই মাসের সবচেয়ে লাভজনক পণ্য',low:'স্টক কম',pending:'আপনার অনুমোদনের অপেক্ষায়',none:'কিছু অপেক্ষমাণ নেই',recent:'সাম্প্রতিক ইনভয়েস',customer:'ক্রেতা',wholesale:'পাইকারি',retail:'খুচরা',scan:'বারকোড স্ক্যান বা টাইপ করুন',add:'যোগ করুন',orpick:'অথবা পণ্য বাছুন',qty:'পরিমাণ',price:'দাম',disc:'ছাড়',total:'মোট',item:'পণ্য',serials:'বারকোড',subtotal:'উপমোট',invdisc:'ইনভয়েস ছাড় %',grand:'সর্বমোট',payment:'পরিশোধ',paycash:'নগদ পরিশোধ',paycredit:'বাকিতে',confirm:'ইনভয়েস নিশ্চিত করুন',locked:'ছাড় বন্ধ: অনুমতি লাগবে',empty:'শুরু করতে বারকোড স্ক্যান করুন বা পণ্য বাছুন।',try:'স্ক্যান করে দেখুন:',done:'ইনভয়েস নিশ্চিত হয়েছে',wa:'হোয়াটসঅ্যাপে পাঠান',view:'ইনভয়েস দেখুন',stockdone:'স্টক, ক্রেতার খাতা ও লাভের হিসাব নিজে থেকেই আপডেট হয়েছে।',no:'নং',date:'তারিখ',status:'অবস্থা',ver:'সংস্করণ',edit:'এডিট',reqedit:'এডিটের অনুরোধ',confirmed:'নিশ্চিত',editreq:'এডিটের অনুরোধ আছে',reason:'কারণ',save:'সংরক্ষণ',cancel:'বাতিল',close:'বন্ধ',approve:'অনুমোদন',reject:'প্রত্যাখ্যান',ownreq:'অনুরোধটি আপনার, তাই অন্য একজন অনুমোদনকারী (মালিক) অনুমোদন দেবেন।',oldt:'আগের মোট',newt:'নতুন মোট',selfapp:'এডিট সাথে সাথে কার্যকর হয়েছে: আপনার অনুমোদনের অধিকার আছে। লগে "নিজে অনুমোদিত" লেখা হয়েছে।',sentapp:'এডিটের অনুরোধ মালিকের কাছে অনুমোদনের জন্য পাঠানো হয়েছে।',units:'বিক্রিত পিস',margin:'মার্জিন',profitc:'লাভ',perunit:'প্রতি পিস',sortby:'সাজান',netTitle:'বিক্রি থেকে নিট লাভ, এই মাস',sales:'বিক্রি',cogs:'বিক্রিত পণ্যের উৎপাদন খরচ',gross:'মোট লাভ',rent:'কারখানা ভাড়া',elec:'বিদ্যুৎ বিল',admin:'অফিস বেতন',van:'গাড়ি ও পরিবহন',net:'নিট লাভ',type:'ধরন',supplier:'সরবরাহকারী',both:'ক্রেতা ও সরবরাহকারী',phone:'ফোন',bal:'ব্যালেন্স',owesyou:'আপনার পাওনা',youowe:'আপনার দেনা',ledger:'খতিয়ান',debit:'ডেবিট',credit:'ক্রেডিট',desc:'বিবরণ',fabric:'গুদামে কাপড়',kg:'কেজি',avgcost:'গড় খরচ / কেজি',fg:'তৈরি পণ্যের স্টক',instock:'স্টকে',record:'আজকের উৎপাদন লিখুন',product:'পণ্য',recbtn:'লিখুন ও লেবেল তৈরি করুন',fabneed:'কাপড় লাগবে',labels:'প্রিন্টের জন্য বারকোড লেবেল তৈরি',more:'আরও',lookupHint:'যেকোনো তৈরি পণ্য স্ক্যান করে তার পুরো ইতিহাস দেখুন।',find:'খুঁজুন',made:'কারখানায় তৈরি',sold:'বিক্রি হয়েছে',unitcost:'উৎপাদন খরচ',soldto:'ক্রেতা',soldat:'বিক্রয়মূল্য',stillin:'এখনো গুদামে আছে, বিক্রির জন্য প্রস্তুত',invan:'ডেলিভারি ভ্যানে আছে',notfound:'অজানা বারকোড',already:'আগেই বিক্রি হয়েছে:',incart:'এই ইনভয়েসে আগেই আছে',nostock:'যথেষ্ট স্টক নেই:',nofab:'যথেষ্ট কাপড় নেই',time:'সময়',user:'ব্যবহারকারী',action:'কাজ',reqby:'অনুরোধকারী',ownonly:'আপনি শুধু নিজের ইনভয়েস ও ক্রেতা দেখতে পাবেন।',mine:'আমার আজকের বিক্রি',mymonth:'এই মাসে আমার বিক্রি',reorder:'পুনঃঅর্ডার সীমা',outsourced:'বাইরে তৈরি',labour:'মজুরি',paid:'পরিশোধিত',due:'বাকি',billto:'প্রাপক',thanks:'আপনার ব্যবসার জন্য ধন্যবাদ।',invoice:'ইনভয়েস',costHidden:'আপনার পদে খরচ ও লাভ দেখা যায় না।',profitHint:'প্রতিটি বিক্রির খরচ নিজে থেকে হিসাব হয়: কেজি অনুযায়ী কাপড়, শ্রমিকদের বেতন ও কারখানার খরচ।',top1:'সবচেয়ে বেশি লাভ দিচ্ছে:',mostUnits:'সবচেয়ে বেশি পিস বিক্রি হয়',butOnly:'কিন্তু লাভ মাত্র',each:'প্রতি পিসে',none2:'এখনো কোনো ইনভয়েস নেই।',approvalsHint:'নিশ্চিত ইনভয়েসের এডিট এখানে অপেক্ষা করে। অনুমোদনের আগে খাতায় কিছুই বদলায় না।',logHint:'প্রতিটি কাজ ব্যবহারকারী ও সময়সহ লেখা থাকে। কেউ এই লগ বদলাতে বা মুছতে পারে না।',prodHint:'কাপড় কেজিতে দেওয়া হয়; প্রতিটি তৈরি পণ্য নিজস্ব বারকোড পায়।',opening:'প্রারম্ভিক ব্যালেন্স',receipt:'টাকা গ্রহণ',payment2:'টাকা পরিশোধ',purchase:'ক্রয় বিল',edited:'ইনভয়েস এডিট',tryUnits:'চেষ্টা করুন:',set:'সেট',pick:'বাছুন…',waMsg:(n,no,t)=>`প্রিয় ${n}, আপনার ইনভয়েস ${no}, মোট ${t}। এখানে দেখুন: https://fcm.example/i/${no.slice(-5)}x7Qk (নমুনা লিংক)। ধন্যবাদ।`}
+};
+const ICONS={dashboard:'<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/>',sale:'<path d="M3 5h2l2 11h11l2-8H7"/><circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/>',invoices:'<path d="M6 2h9l4 4v16H6z"/><path d="M9 10h7M9 14h7M9 18h4"/>',profit:'<path d="M3 20h18"/><path d="M6 16v-4M11 16V8M16 16v-7M21 5l-5 4-5-3-5 4"/>',parties:'<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6"/><path d="M16 4a3.5 3.5 0 010 7M18 14c2.5.7 4 2.7 4 6"/>',production:'<path d="M3 21V10l6 4V10l6 4V6l6 4v11z"/>',lookup:'<path d="M4 4v16M7 4v16M10 4v10M13 4v16M17 4v16M20 4v10"/>',approvals:'<path d="M5 12l4 4 10-10"/><path d="M3 20h18"/>',log:'<path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="9"/>'};
+const ROUTES={owner:['dashboard','sale','invoices','profit','parties','production','lookup','approvals','log'],accounts:['dashboard','sale','invoices','profit','parties','production','lookup','approvals','log'],salesman:['dashboard','sale','invoices','parties','lookup']};
+const P=[
+ {sku:'SC-TUR-3S',n:{en:'Sofa cover, Turkish, 3-seat',bn:'সোফা কভার, টার্কিশ, ৩ সিট'},ws:2200,rt:2800,cost:1580,kg:2.0,fab:'FAB-TUR',m:210,st:24,ro:15},
+ {sku:'SC-TUR-1S',n:{en:'Sofa cover, Turkish, 1-seat',bn:'সোফা কভার, টার্কিশ, ১ সিট'},ws:950,rt:1250,cost:690,kg:0.9,fab:'FAB-TUR',m:380,st:40,ro:20},
+ {sku:'SC-FUJ-3S',n:{en:'Sofa cover, Fujian, 3-seat',bn:'সোফা কভার, ফুজিয়ান, ৩ সিট'},ws:1700,rt:2200,cost:1250,kg:1.8,fab:'FAB-FUJ',m:260,st:18,ro:15},
+ {sku:'SC-FUJ-1S',n:{en:'Sofa cover, Fujian, 1-seat',bn:'সোফা কভার, ফুজিয়ান, ১ সিট'},ws:750,rt:990,cost:560,kg:0.8,fab:'FAB-FUJ',m:470,st:35,ro:20},
+ {sku:'CU-HON-16',n:{en:'Cushion cover, Honeycomb, 16 in',bn:'কুশন কভার, হানিকম্ব, ১৬ ইঞ্চি'},ws:180,rt:250,cost:135,kg:0.15,fab:'FAB-HON',m:1450,st:120,ro:60},
+ {sku:'BS-TUR-KG',n:{en:'Bed sheet, Turkish, king',bn:'বেডশিট, টার্কিশ, কিং'},ws:1100,rt:1450,cost:820,kg:1.1,fab:'FAB-TUR',m:190,st:6,ro:10},
+ {sku:'CF-FUJ-DB',n:{en:'Comforter, Fujian, double',bn:'কমফোর্টার, ফুজিয়ান, ডাবল'},ws:2400,rt:3100,cost:1900,kg:2.4,fab:'FAB-FUJ',m:95,st:9,ro:8},
+ {sku:'CC-HON-ST',n:{en:'Chair cover, Honeycomb',bn:'চেয়ার কভার, হানিকম্ব'},ws:160,rt:220,cost:118,kg:0.12,fab:'FAB-HON',m:820,st:60,ro:40},
+ {sku:'MT-STD-DB',n:{en:'Mattress, double',bn:'ম্যাট্রেস, ডাবল'},ws:5800,rt:6900,cost:4950,kg:0,fab:null,m:40,st:3,ro:5,out:true}
+];
+const SETS=[{sku:'SET-TUR-311',n:{en:'Sofa cover set 3/1/1, Turkish',bn:'সোফা কভার সেট ৩/১/১, টার্কিশ'},ws:4100,rt:5300,comps:[['SC-TUR-3S',1],['SC-TUR-1S',2]]}];
+const DAYS=[['2026-11-30',261000],['2026-12-01',282000],['2026-12-02',239000],['2026-12-03',305000],['2026-12-04',0],['2026-12-05',265000],['2026-12-06',247000],['2026-12-07',334000],['2026-12-08',276000],['2026-12-09',235000],['2026-12-10',320000],['2026-12-11',0],['2026-12-12',256000],['2026-12-13',122325]];
+const OVH={rent:85000,elec:42000,admin:110000,van:38000};
+let S;
+const pad=(n,w)=>String(n).padStart(w,'0');
+function seed(){
+ const units=[];
+ P.forEach(p=>{for(let i=0;i<p.st;i++)units.push({s:`${p.sku}-2612-${pad(101+i,6)}`,sku:p.sku,st:'stock',made:'2026-12-'+pad(8+(i%5),2),pe:'PE-2627-'+pad(8+(i%5),5),cost:p.cost});});
+ units.push({s:'SC-TUR-3S-2612-000087',sku:'SC-TUR-3S',st:'sold',made:'2026-12-09',pe:'PE-2627-00009',cost:1580,inv:'SI-2627-00043',party:'P1',price:2200,sd:'2026-12-12'});
+ units.push({s:'CU-HON-16-2612-000044',sku:'CU-HON-16',st:'sold',made:'2026-12-03',pe:'PE-2627-00004',cost:135,inv:'SI-2627-00038',party:'P1',price:180,sd:'2026-12-05'});
+ const L=(sku,q,pr)=>({sku,qty:q,price:pr,disc:0,serials:[],cost:(P.find(x=>x.sku===sku)||{cost:0}).cost});
+ const invoices=[
+  {no:'SI-2627-00038',date:'2026-12-05',party:'P1',lines:[L('SC-TUR-3S',20,2200),L('SC-TUR-1S',40,950),L('CU-HON-16',80,180)],paid:0,ver:1,st:'ok',by:'accounts'},
+  {no:'SI-2627-00040',date:'2026-12-09',party:'P2',lines:[L('CF-FUJ-DB',10,2400),L('BS-TUR-KG',20,1100),L('CC-HON-ST',25,160)],paid:0,ver:1,st:'req',by:'accounts'},
+  {no:'SI-2627-00041',date:'2026-12-10',party:'P3',lines:[L('SC-FUJ-3S',15,1700),L('SC-FUJ-1S',30,750),L('BS-TUR-KG',25,1100)],paid:0,ver:1,st:'ok',by:'accounts'},
+  {no:'SI-2627-00042',date:'2026-12-11',party:'P4',lines:[L('SC-TUR-3S',3,2800),L('SC-TUR-1S',2,1250),L('CU-HON-16',4,250)],paid:0,ver:1,st:'ok',by:'accounts'},
+  {no:'SI-2627-00043',date:'2026-12-12',party:'P1',lines:[L('SC-TUR-3S',10,2200),L('SC-TUR-1S',20,950),L('CC-HON-ST',50,160)],paid:0,ver:1,st:'ok',by:'accounts'},
+  {no:'SI-2627-00044',date:'2026-12-12',party:'P7',lines:[L('CF-FUJ-DB',1,3100),L('BS-TUR-KG',2,1450)],paid:6000,ver:1,st:'ok',by:'accounts'}
+ ];
+ invoices.forEach(v=>{v.disc=0;v.hist=[];});
+ const E=(d,ref,k,dr,cr)=>({d,ref,k,dr,cr});
+ const parties=[
+  {id:'P1',n:'Rahman Furniture Mart',t:'customer',cat:'ws',ph:'01711555101',led:[E('2026-07-01','',"opening",120000,0),E('2026-12-05','SI-2627-00038','invoice',96400,0),E('2026-12-08','RV-2627-00120','receipt',0,80000),E('2026-12-12','SI-2627-00043','invoice',49000,0)]},
+  {id:'P2',n:'Nahar Home Decor',t:'both',cat:'ws',ph:'01811555102',led:[E('2026-07-01','','opening',60000,0),E('2026-12-02','PB-2627-00031','purchase',0,68000),E('2026-12-09','SI-2627-00040','invoice',50000,0)]},
+  {id:'P3',n:'Bismillah Furnishing',t:'customer',cat:'ws',ph:'01911555103',led:[E('2026-07-01','','opening',41250,0),E('2026-12-10','SI-2627-00041','invoice',75500,0),E('2026-12-11','RV-2627-00124','receipt',0,20000)]},
+  {id:'P4',n:'Shapla Interiors',t:'customer',cat:'rt',ph:'01611555104',led:[E('2026-07-01','','opening',400,0),E('2026-12-11','SI-2627-00042','invoice',11900,0)]},
+  {id:'P5',n:'Karim Fabrics',t:'supplier',cat:'',ph:'01711555105',led:[E('2026-07-01','','opening',0,150000),E('2026-12-06','PB-2627-00033','purchase',0,140000),E('2026-12-10','PV-2627-00057','payment2',80000,0)]},
+  {id:'P6',n:'Matrix Mattress Works',t:'supplier',cat:'',ph:'01511555106',led:[E('2026-07-01','','opening',0,16000),E('2026-12-07','OS-2627-00009','purchase',0,2000)]},
+  {id:'P7',n:'Walk-in customer',t:'customer',cat:'rt',ph:'',led:[E('2026-12-12','SI-2627-00044','invoice',6000,0),E('2026-12-12','RV-2627-00126','receipt',0,6000)]}
+ ];
+ S={lang:S?S.lang:'en',role:S?S.role:'owner',units,invoices,parties,
+  fabric:[{c:'FAB-TUR',n:{en:'Turkish fabric',bn:'টার্কিশ কাপড়'},kg:420.5,avg:520,ro:150},{c:'FAB-FUJ',n:{en:'Fujian fabric',bn:'ফুজিয়ান কাপড়'},kg:386,avg:410,ro:150},{c:'FAB-HON',n:{en:'Honeycomb fabric',bn:'হানিকম্ব কাপড়'},kg:92,avg:365,ro:100}],
+  appr:[{id:1,inv:'SI-2627-00040',by:'accounts',reason:'Customer agreed a lower rate for the bulk comforter order',newp:{'CF-FUJ-DB':2300},at:'2026-12-13 09:41'}],
+  log:[
+   {t:'2026-12-13 09:41',u:'accounts',e:'Requested edit on SI-2627-00040: comforter price 2,400 → 2,300'},
+   {t:'2026-12-13 09:12',u:'accounts',e:'Signed in'},
+   {t:'2026-12-12 18:20',u:'owner',e:'Viewed product profit report'},
+   {t:'2026-12-12 17:05',u:'accounts',e:'Confirmed SI-2627-00044 (cash, Walk-in customer)'},
+   {t:'2026-12-12 16:48',u:'accounts',e:'Confirmed SI-2627-00043 for Rahman Furniture Mart'},
+   {t:'2026-12-12 11:30',u:'owner',e:'Signed in'}],
+  cart:{party:'P1',lines:[],idisc:0,pay:'credit'},seq:{SI:45,PE:13,RV:127},last:null,lastPE:null,sel:'P1',sort:'profit',look:''};
+}
+seed();
+const t=k=>(T[S.lang][k]??T.en[k]??k);
+const nf=()=>new Intl.NumberFormat(S.lang==='bn'?'bn-BD':'en-IN',{maximumFractionDigits:0});
+const num=(n,d=0)=>new Intl.NumberFormat(S.lang==='bn'?'bn-BD':'en-IN',{maximumFractionDigits:d,minimumFractionDigits:d}).format(n);
+const tk=n=>(n<0?'−':'')+'৳'+nf().format(Math.round(Math.abs(n)));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const prod=sku=>P.find(p=>p.sku===sku)||SETS.find(p=>p.sku===sku);
+const pn=sku=>prod(sku).n[S.lang];
+const party=id=>S.parties.find(p=>p.id===id);
+const bal=p=>p.led.reduce((a,e)=>a+e.dr-e.cr,0);
+const lineTot=l=>l.qty*l.price-(l.disc||0);
+const invTot=v=>{const s=v.lines.reduce((a,l)=>a+lineTot(l),0);return Math.round(s-s*(v.disc||0)/100);};
+const invCost=v=>v.lines.reduce((a,l)=>a+l.qty*l.cost,0);
+const dt=d=>{const [y,m,dd]=d.split('-');return S.lang==='bn'?`${num(+dd)}/${num(+m)}/${num(+y).replace(/[,،]/g,'')}`:`${dd}/${m}/${y}`;};
+const nowStr=()=>{const d=new Date();return `2026-12-13 ${pad(d.getHours(),2)}:${pad(d.getMinutes(),2)}`;};
+const live=()=>S.invoices.filter(v=>v.live);
+const ico=k=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>`;
+function addLog(e){S.log.unshift({t:nowStr(),u:S.role,e});}
+function toast(msg,err){const el=document.getElementById('toast');el.textContent=msg;el.className='toast show'+(err?' err':'');clearTimeout(toast.h);toast.h=setTimeout(()=>el.className='toast',3200);}
+function bc(s){let x=0,r='';for(const ch of s){const c=ch.charCodeAt(0);for(let k=0;k<3;k++){const w=((c>>k)&1)+1;r+=`<rect x="${x}" y="0" width="${w}" height="40"/>`;x+=w+((c>>(k+3))&1)+1;}}return `<svg class="bc" viewBox="0 0 ${x} 40" preserveAspectRatio="none" aria-hidden="true">${r}</svg>`;}
+function report(){
+ const rows=P.map(p=>{const avg=p.ws*0.75+p.rt*0.25;return {sku:p.sku,q:p.m,rev:p.m*avg,cost:p.m*p.cost};});
+ const add=(sku,q,rev,cost)=>{let r=rows.find(x=>x.sku===sku);if(!r){r={sku,q:0,rev:0,cost:0};rows.push(r);}r.q+=q;r.rev+=rev;r.cost+=cost;};
+ live().forEach(v=>{const s=v.lines.reduce((a,l)=>a+lineTot(l),0)||1,f=invTot(v)/s;v.lines.forEach(l=>add(l.sku,l.qty,lineTot(l)*f,l.qty*l.cost));});
+ rows.forEach(r=>{r.pr=r.rev-r.cost;r.mg=r.rev?r.pr/r.rev*100:0;r.pu=r.q?r.pr/r.q:0;});
+ return rows;
+}
+function stockOf(sku){const s=SETS.find(x=>x.sku===sku);if(s)return Math.min(...s.comps.map(([c,q])=>Math.floor(stockOf(c)/q)));return S.units.filter(u=>u.sku===sku&&u.st==='stock').length;}
+/* ---------- views ---------- */
+const V={};
+V.dashboard=()=>{
+ if(S.role==='salesman'){
+  const mine=live().filter(v=>v.by==='salesman');const tot=mine.reduce((a,v)=>a+invTot(v),0);
+  return `<div class="head"><h1>${t('dashboard')}</h1><span class="note">${t('foot')}</span></div>
+  <div class="kpis"><div class="kpi hero"><span>${t('mine')}</span><b>${tk(18500+tot)}</b></div><div class="kpi"><span>${t('mymonth')}</span><b>${tk(412800+tot)}</b></div><div class="kpi"><span>${t('invoices')}</span><b>${num(23+mine.length)}</b></div></div>
+  <div class="card"><h2>${t('recent')}</h2>${invTable(mine)}<p class="note">${t('costHidden')} ${t('ownonly')}</p></div>
+  <div><a class="btn red" href="#sale">${ico('sale')} ${t('sale')}</a></div>`;
+ }
+ const lv=live().reduce((a,v)=>a+invTot(v),0);
+ const days=DAYS.map(([d,v],i)=>[d,i===DAYS.length-1?v+lv:v]);
+ const month=days.filter(([d])=>d>='2026-12-01').reduce((a,[,v])=>a+v,0);
+ const rep=report();const gp=rep.reduce((a,r)=>a+r.pr,0);
+ const cashLive=live().reduce((a,v)=>a+v.paid,0);
+ const recv=S.parties.reduce((a,p)=>a+Math.max(0,bal(p)),0),pay=S.parties.reduce((a,p)=>a+Math.max(0,-bal(p)),0);
+ const mx=Math.max(...days.map(d=>d[1]));
+ const top=[...rep].sort((a,b)=>b.pr-a.pr).slice(0,5);const tmx=top[0].pr;
+ const low=P.filter(p=>stockOf(p.sku)<p.ro).map(p=>[pn(p.sku),stockOf(p.sku),p.ro]).concat(S.fabric.filter(f=>f.kg<f.ro).map(f=>[f.n[S.lang],num(f.kg,1)+' '+t('kg'),num(f.ro)+' '+t('kg')]));
+ const pend=S.appr;
+ return `<div class="head"><h1>${t('dashboard')}</h1><span class="note">${t('foot')}</span></div>
+ <div class="kpis">
+  <div class="kpi hero"><span>${t('today')}</span><b>${tk(days[days.length-1][1])}</b></div>
+  <div class="kpi"><span>${t('month')}</span><b>${tk(month)}</b></div>
+  <div class="kpi"><span>${t('gp')}</span><b class="up">${tk(gp)}</b></div>
+  <div class="kpi"><span>${t('cash')}</span><b>${tk(245800+cashLive)}</b></div>
+  <div class="kpi"><span>${t('recv')}</span><b>${tk(recv)}</b></div>
+  <div class="kpi"><span>${t('pay')}</span><b class="dn">${tk(pay)}</b></div>
+ </div>
+ <div class="grid g2">
+  <div class="card"><h2>${t('daily')}</h2><div class="bars">${days.map(([d,v],i)=>`<div class="${i===days.length-1?'now':''}" title="${dt(d)}: ${tk(v)}"><i style="height:${Math.max(1,v/mx*100)}%"></i><small>${num(+d.slice(8))}</small></div>`).join('')}</div></div>
+  <div class="card"><h2>${t('top')}</h2>${top.map((r,i)=>`<div class="hrow"><span>${pn(r.sku)}</span><div class="track"><i class="${i===0?'acc':''}" style="width:${r.pr/tmx*100}%"></i></div><b>${tk(r.pr)}</b></div>`).join('')}<p style="margin:10px 0 0"><a href="#profit" class="btn ghost sm">${t('profit')} →</a></p></div>
+ </div>
+ <div class="grid g3">
+  <div class="card"><h2>${t('pending')}</h2>${pend.length?`<div class="list">${pend.map(a=>`<a class="li" href="#approvals" style="color:inherit;text-decoration:none"><span>${a.inv} · ${t('edit')}</span><span class="pill warn">${tk(invTot(S.invoices.find(v=>v.no===a.inv)))}</span></a>`).join('')}</div>`:`<p class="note">${t('none')}</p>`}</div>
+  <div class="card"><h2>${t('low')}</h2><div class="list">${low.map(([n,q,r])=>`<div class="li"><span>${n}</span><span><b class="dn">${typeof q==='number'?num(q):q}</b> <span class="note">/ ${typeof r==='number'?num(r):r}</span></span></div>`).join('')}</div></div>
+  <div class="card"><h2>${t('recent')}</h2><div class="list">${[...S.invoices].reverse().slice(0,4).map(v=>`<div class="li"><span>${v.no.slice(-5)} · ${esc(party(v.party).n)}</span><b>${tk(invTot(v))}</b></div>`).join('')}</div></div>
+ </div>`;
+};
+function invTable(list){
+ if(!list.length)return `<p class="note">${t('none2')}</p>`;
+ return `<div class="scroll"><table class="stack"><thead><tr><th>${t('no')}</th><th>${t('date')}</th><th>${t('customer')}</th><th class="r">${t('total')}</th><th>${t('status')}</th><th>${t('ver')}</th><th></th></tr></thead><tbody>${[...list].reverse().map(v=>{
+  const canEdit=S.role!=='salesman'&&v.st!=='req';
+  return `<tr><td><b>${v.no}</b></td><td>${dt(v.date)}</td><td>${esc(party(v.party).n)}</td><td class="r">${tk(invTot(v))}</td><td>${v.st==='req'?`<span class="pill warn">${t('editreq')}</span>`:`<span class="pill ok">${t('confirmed')}</span>`}</td><td>v${num(v.ver)}</td><td class="r"><button class="btn ghost sm" data-act="viewinv" data-no="${v.no}">${t('view')}</button> ${canEdit?`<button class="btn ghost sm" data-act="edit" data-no="${v.no}">${S.role==='owner'?t('edit'):t('reqedit')}</button>`:''}</td></tr>`;}).join('')}</tbody></table></div>`;
+}
+V.invoices=()=>{
+ const list=S.role==='salesman'?live().filter(v=>v.by==='salesman'):S.invoices;
+ return `<div class="head"><h1>${t('invoices')}</h1><a class="btn red" href="#sale">${ico('sale')} ${t('sale')}</a></div>
+ <div class="card">${invTable(list)}${S.role==='salesman'?`<p class="note">${t('ownonly')}</p>`:''}</div>`;
+};
+V.sale=()=>{
+ const c=S.cart,p=party(c.party),ws=p.cat==='ws',canD=S.role!=='salesman';
+ const custs=S.parties.filter(x=>x.t!=='supplier');
+ const sub=c.lines.reduce((a,l)=>a+lineTot(l),0),idv=Math.round(sub*(c.idisc||0)/100),gt=sub-idv;
+ const samples=[];P.slice(0,5).forEach(pp=>{const u=S.units.find(x=>x.sku===pp.sku&&x.st==='stock'&&!c.lines.some(l=>l.serials.includes(x.s)));if(u)samples.push(u.s);});
+ const sold=S.units.find(u=>u.st==='sold');if(sold)samples.push(sold.s);
+ return `<div class="head"><h1>${t('sale')}</h1><span class="note">${t('foot')}</span></div>
+ <div class="card"><div class="form">
+  <label>${t('customer')}<select id="cust">${custs.map(x=>`<option value="${x.id}" ${x.id===c.party?'selected':''}>${esc(x.n)}${x.cat?` (${x.cat==='ws'?t('wholesale'):t('retail')})`:''}</option>`).join('')}</select></label>
+  <div><span class="pill ${ws?'ok':''}">${ws?t('wholesale'):t('retail')}</span> <span class="note">${p.ph?esc(p.ph):''}</span></div>
+ </div></div>
+ <div class="card"><div class="scan"><input id="scanIn" placeholder="${t('scan')}" autocomplete="off" aria-label="${t('scan')}"><button class="btn" data-act="scan">${ico('lookup')} ${t('add')}</button></div>
+ <p class="note" style="margin:10px 0 6px">${t('try')}</p><div class="chips">${samples.map(s=>`<button class="chip" data-act="sample" data-s="${s}">${s}</button>`).join('')}</div>
+ <div class="form" style="margin-top:14px"><label>${t('orpick')}<select id="pickSku"><option value="">${t('pick')}</option>${[...P,...SETS].map(x=>`<option value="${x.sku}">${x.n[S.lang]} — ${tk(ws?x.ws:x.rt)} · ${t('instock')} ${num(stockOf(x.sku))}</option>`).join('')}</select></label><label>${t('qty')}<input id="pickQty" type="number" min="1" value="1" inputmode="numeric"></label><button class="btn ghost" data-act="pick">${t('add')}</button></div></div>
+ <div class="card">${c.lines.length?`<div class="scroll"><table class="stack"><thead><tr><th>${t('item')}</th><th>${t('serials')}</th><th class="r">${t('qty')}</th><th class="r">${t('price')}</th><th class="r">${t('disc')} (৳)</th><th class="r">${t('total')}</th><th></th></tr></thead><tbody>${c.lines.map((l,i)=>`<tr><td><b>${pn(l.sku)}</b><br><span class="note">${l.sku}</span></td><td><div class="chips">${l.serials.slice(0,3).map(s=>`<span class="chip sm">${s.slice(-6)}</span>`).join('')}${l.serials.length>3?`<span class="note">+${num(l.serials.length-3)}</span>`:''}</div></td><td class="r">${num(l.qty)}</td><td class="r">${tk(l.price)}</td><td class="r">${canD?`<input type="number" min="0" value="${l.disc||0}" data-act="ldisc" data-i="${i}" style="width:110px" aria-label="${t('disc')}">`:`<span class="lock">🔒</span>`}</td><td class="r"><b>${tk(lineTot(l))}</b></td><td class="r"><button class="btn ghost sm" data-act="rm" data-i="${i}" aria-label="Remove">✕</button></td></tr>`).join('')}</tbody></table></div>
+ <div class="grid g2" style="margin-top:14px;align-items:start">
+  <div class="form"><label>${t('invdisc')}${canD?`<input id="idisc" type="number" min="0" max="100" value="${c.idisc}">`:`<span class="lock">🔒 ${t('locked')}</span>`}</label>
+  <label>${t('payment')}<select id="pay"><option value="credit" ${c.pay==='credit'?'selected':''}>${t('paycredit')}</option><option value="cash" ${c.pay==='cash'?'selected':''}>${t('paycash')}</option></select></label></div>
+  <div class="tot"><div><span>${t('subtotal')}</span><span>${tk(sub)}</span></div>${idv?`<div><span>${t('invdisc')} (${num(c.idisc)}%)</span><span class="dn">−${tk(idv)}</span></div>`:''}<div class="g"><span>${t('grand')}</span><span>${tk(gt)}</span></div><button class="btn red" data-act="confirm" style="justify-content:center;margin-top:8px">${t('confirm')}</button></div>
+ </div>`:`<p class="note">${t('empty')}</p>`}
+ ${!canD&&!c.lines.length?`<p class="lock" style="margin:12px 0 0">🔒 ${t('locked')}</p>`:''}</div>`;
+};
+V.done=()=>{
+ const v=S.invoices.find(x=>x.no===S.last);if(!v)return V.sale();
+ const p=party(v.party),msg=T[S.lang].waMsg(p.n,v.no,tk(invTot(v)));
+ const wa=p.ph?`https://wa.me/88${p.ph}?text=${encodeURIComponent(msg)}`:`https://wa.me/?text=${encodeURIComponent(msg)}`;
+ return `<div class="ok-banner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M7 12l3.5 3.5L17 9"/></svg><div><div style="font-size:20px">${t('done')}: ${v.no}</div><div style="font-weight:500">${esc(p.n)} · ${tk(invTot(v))} · ${v.paid?t('paid'):t('due')}</div></div></div>
+ <p>${t('stockdone')}</p>
+ <div style="display:flex;gap:10px;flex-wrap:wrap"><a class="btn wa" href="${wa}" target="_blank" rel="noopener" data-act="walog" data-no="${v.no}">${t('wa')}</a><button class="btn ghost" data-act="viewinv" data-no="${v.no}">${t('view')}</button><a class="btn ghost" href="#parties" data-act="selp" data-id="${v.party}">${t('ledger')}: ${esc(p.n)}</a><button class="btn" data-act="newsale">${t('sale')}</button></div>
+ <div class="card"><h2>${t('item')}</h2>${v.lines.map(l=>`<div class="li" style="margin-bottom:6px"><span>${pn(l.sku)} × ${num(l.qty)}</span><div class="chips">${l.serials.map(s=>`<span class="chip sm">${s}</span>`).join('')}</div></div>`).join('')}</div>`;
+};
+V.profit=()=>{
+ if(S.role==='salesman')return `<p>${t('costHidden')}</p>`;
+ const rep=report();const k=S.sort;const rows=[...rep].sort((a,b)=>(k==='profit'?b.pr-a.pr:k==='margin'?b.mg-a.mg:b.q-a.q));
+ const mx=Math.max(...rows.map(r=>k==='profit'?r.pr:k==='margin'?r.mg:r.q));
+ const best=[...rep].sort((a,b)=>b.pr-a.pr)[0],most=[...rep].sort((a,b)=>b.q-a.q)[0];
+ const rev=rep.reduce((a,r)=>a+r.rev,0),cogs=rep.reduce((a,r)=>a+r.cost,0),gp=rev-cogs,net=gp-OVH.rent-OVH.elec-OVH.admin-OVH.van;
+ const step=(lbl,v,cls,sign)=>`<div class="step ${cls||''}"><span>${lbl}</span><div class="track"><i class="${cls==='net'?'ok':sign==='-'?'acc':''}" style="width:${Math.abs(v)/rev*100}%"></i></div><b class="r" style="text-align:end">${sign==='-'?'−':''}${tk(v)}</b></div>`;
+ return `<div class="head"><div><h1>${pn(best.sku)} ${t('top1')} ${tk(best.pr)}</h1><p class="note" style="margin:8px 0 0">${pn(most.sku)} ${t('mostUnits')} (${num(most.q)}) ${t('butOnly')} ${tk(most.pu)} ${t('each')}. ${t('profitHint')}</p></div></div>
+ <div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px"><h2 style="margin:0">${t('profit')} · ${S.lang==='bn'?'ডিসেম্বর ২০২৬':'December 2026'}</h2><div class="seg"><span class="note" style="padding:8px">${t('sortby')}</span>${['profit','margin','units'].map(x=>`<button class="${k===x?'on':''}" data-act="sort" data-k="${x}">${t(x==='profit'?'profitc':x)}</button>`).join('')}</div></div>
+ <div class="scroll"><table class="stack"><thead><tr><th>${t('product')}</th><th style="width:34%"></th><th class="r">${t('units')}</th><th class="r">${t('profitc')} ${t('perunit')}</th><th class="r">${t('margin')}</th><th class="r">${t('profitc')}</th></tr></thead><tbody>${rows.map((r,i)=>{const v=k==='profit'?r.pr:k==='margin'?r.mg:r.q;return `<tr><td>${pn(r.sku)}${prod(r.sku).out?` <span class="pill">${t('outsourced')}</span>`:''}</td><td><div class="track"><i class="${r.sku===best.sku?'acc':''}" style="width:${v/mx*100}%"></i></div></td><td class="r">${num(r.q)}</td><td class="r">${tk(r.pu)}</td><td class="r">${num(r.mg,1)}%</td><td class="r"><b>${tk(r.pr)}</b></td></tr>`;}).join('')}</tbody></table></div></div>
+ <div class="card"><h2>${t('netTitle')}</h2>
+ ${step(t('sales'),rev)}${step(t('cogs'),cogs,'','-')}${step(t('gross'),gp,'sum')}${step(t('rent'),OVH.rent,'','-')}${step(t('elec'),OVH.elec,'','-')}${step(t('admin'),OVH.admin,'','-')}${step(t('van'),OVH.van,'','-')}${step(t('net'),net,'net')}
+ <p class="note" style="margin:10px 0 0">${t('foot')}</p></div>`;
+};
+V.parties=()=>{
+ const list=S.parties.filter(p=>S.role!=='salesman'||p.t!=='supplier');
+ const sel=party(S.sel)&&list.includes(party(S.sel))?party(S.sel):list[0];
+ let run=0;
+ return `<div class="head"><h1>${t('parties')}</h1><span class="note">${t('foot')}</span></div>
+ <div class="card"><div class="scroll"><table class="stack"><thead><tr><th>${t('customer')} / ${t('supplier')}</th><th>${t('type')}</th><th>${t('phone')}</th><th class="r">${t('bal')}</th></tr></thead><tbody>${list.map(p=>{const b=bal(p);return `<tr class="click" data-act="selp" data-id="${p.id}" tabindex="0"><td><b>${esc(p.n)}</b></td><td>${p.t==='both'?t('both'):p.t==='supplier'?t('supplier'):`${t('customer')} · ${p.cat==='ws'?t('wholesale'):t('retail')}`}</td><td>${esc(p.ph||'—')}</td><td class="r">${b===0?tk(0):b>0?`<b>${tk(b)}</b> <span class="note">${t('owesyou')}</span>`:`<b class="dn">${tk(-b)}</b> <span class="note">${t('youowe')}</span>`}</td></tr>`;}).join('')}</tbody></table></div></div>
+ <div class="card"><h2>${t('ledger')}: ${esc(sel.n)}</h2><div class="scroll"><table class="stack"><thead><tr><th>${t('date')}</th><th>${t('no')}</th><th>${t('desc')}</th><th class="r">${t('debit')}</th><th class="r">${t('credit')}</th><th class="r">${t('bal')}</th></tr></thead><tbody>${sel.led.map(e=>{run+=e.dr-e.cr;return `<tr><td>${dt(e.d)}</td><td>${e.ref||'—'}</td><td>${t(e.k)}</td><td class="r">${e.dr?tk(e.dr):''}</td><td class="r">${e.cr?tk(e.cr):''}</td><td class="r"><b class="${run<0?'dn':''}">${tk(run)}</b></td></tr>`;}).join('')}</tbody></table></div></div>`;
+};
+V.production=()=>{
+ const opts=P.filter(p=>!p.out);
+ const pe=S.lastPE;
+ return `<div class="head"><h1>${t('production')}</h1><span class="note">${t('prodHint')}</span></div>
+ <div class="card"><h2>${t('record')}</h2><div class="form"><label>${t('product')}<select id="peSku">${opts.map(p=>`<option value="${p.sku}">${p.n[S.lang]}</option>`).join('')}</select></label><label>${t('qty')}<input id="peQty" type="number" min="1" value="10" inputmode="numeric"></label><div class="note" id="peNeed"></div><button class="btn red" data-act="produce">${t('recbtn')}</button></div></div>
+ ${pe?`<div class="card"><h2>${t('labels')}: ${pe.no} · ${pn(pe.sku)} × ${num(pe.units.length)}</h2><div class="labels">${pe.units.slice(0,6).map(s=>`<div class="label"><b>${pn(pe.sku)}</b>${bc(s)}<div style="font-family:ui-monospace,Menlo,monospace">${s}</div></div>`).join('')}</div>${pe.units.length>6?`<p class="note">+${num(pe.units.length-6)} ${t('more')}</p>`:''}</div>`:''}
+ <div class="grid g2">
+  <div class="card"><h2>${t('fabric')}</h2><table class="stack"><thead><tr><th>${t('item')}</th><th class="r">${t('kg')}</th><th class="r">${t('avgcost')}</th></tr></thead><tbody>${S.fabric.map(f=>`<tr><td>${f.n[S.lang]}${f.kg<f.ro?` <span class="pill warn">${t('low')}</span>`:''}</td><td class="r"><b>${num(f.kg,1)}</b></td><td class="r">${tk(f.avg)}</td></tr>`).join('')}</tbody></table></div>
+  <div class="card"><h2>${t('fg')}</h2><table class="stack"><thead><tr><th>${t('product')}</th><th class="r">${t('instock')}</th></tr></thead><tbody>${P.map(p=>{const s=stockOf(p.sku);return `<tr><td>${pn(p.sku)}</td><td class="r"><b class="${s<p.ro?'dn':''}">${num(s)}</b></td></tr>`;}).join('')}</tbody></table></div>
+ </div>`;
+};
+V.lookup=()=>{
+ const q=S.look.trim().toUpperCase();const u=q?S.units.find(x=>x.s===q):null;
+ const ex=[S.units.find(x=>x.st==='sold'),S.units.find(x=>x.st==='stock')].filter(Boolean);
+ let body='';
+ if(q&&!u)body=`<p class="dn"><b>${t('notfound')}: ${esc(q)}</b></p>`;
+ if(u){const cst=S.role!=='salesman';body=`<div class="grid g2"><div class="label" style="max-width:320px"><b>${pn(u.sku)}</b>${bc(u.s)}<div style="font-family:ui-monospace,Menlo,monospace">${u.s}</div></div>
+ <div class="tl"><div><i class="ok"></i><p><b>${t('made')}</b> · ${dt(u.made)} · ${u.pe}${cst?`<br><span class="note">${t('unitcost')}: ${tk(u.cost)}</span>`:''}</p></div>
+ ${u.st==='sold'?`<div><i class="acc"></i><p><b>${t('sold')}</b> · ${dt(u.sd)} · ${u.inv}<br>${t('soldto')}: ${esc(party(u.party).n)} · ${t('soldat')}: ${tk(u.price)}${cst?` · ${t('profitc')}: <b class="up">${tk(u.price-u.cost)}</b>`:''}</p></div>`:`<div><i></i><p><b>${t('stillin')}</b></p></div>`}</div></div>`;}
+ return `<div class="head"><h1>${t('lookup')}</h1><span class="note">${t('lookupHint')}</span></div>
+ <div class="card"><div class="scan"><input id="lookIn" value="${esc(S.look)}" placeholder="${t('scan')}" aria-label="${t('scan')}" autocomplete="off"><button class="btn" data-act="look">${t('find')}</button></div><p class="note" style="margin:10px 0 6px">${t('tryUnits')}</p><div class="chips">${ex.map(x=>`<button class="chip" data-act="lookx" data-s="${x.s}">${x.s}</button>`).join('')}</div></div>
+ ${body?`<div class="card">${body}</div>`:''}`;
+};
+V.approvals=()=>{
+ return `<div class="head"><h1>${t('approvals')}</h1><span class="note">${t('approvalsHint')}</span></div>
+ ${S.appr.length?S.appr.map(a=>{const v=S.invoices.find(x=>x.no===a.inv),p=party(v.party);const nv={...v,lines:v.lines.map(l=>({...l,price:a.newp[l.sku]??l.price}))};const own=a.by===S.role;const can=S.role==='owner'&&!own;
+ return `<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>${a.inv} · ${esc(p.n)}</h2><span class="pill warn">${t('editreq')}</span></div>
+ <p class="note" style="margin-top:0">${t('reqby')}: ${t(a.by)} · ${esc(a.at)}</p>
+ <div class="diff">${v.lines.filter(l=>a.newp[l.sku]!==undefined&&a.newp[l.sku]!==l.price).map(l=>`<span>${pn(l.sku)} × ${num(l.qty)}</span><s>${tk(l.price)}</s><b>${tk(a.newp[l.sku])}</b>`).join('')}<span><b>${t('total')}</b></span><s>${tk(invTot(v))}</s><b>${tk(invTot(nv))}</b></div>
+ <p><b>${t('reason')}:</b> ${esc(a.reason)}</p>
+ ${can?`<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn red" data-act="appr" data-id="${a.id}">${t('approve')}</button><button class="btn ghost" data-act="rej" data-id="${a.id}">${t('reject')}</button></div>`:`<p class="note">${own?t('ownreq'):'—'}</p>`}</div>`;}).join(''):`<div class="card"><p class="note">${t('none')}</p></div>`}`;
+};
+V.log=()=>`<div class="head"><h1>${t('log')}</h1><span class="note">${t('logHint')}</span></div>
+ <div class="card"><div class="scroll"><table class="stack"><thead><tr><th>${t('time')}</th><th>${t('user')}</th><th>${t('action')}</th></tr></thead><tbody>${S.log.map(l=>`<tr><td style="white-space:nowrap">${dt(l.t.slice(0,10))} ${l.t.slice(11)}</td><td>${t(l.u)}</td><td>${esc(l.e)}</td></tr>`).join('')}</tbody></table></div></div>`;
+/* ---------- render ---------- */
+let route='dashboard';
+function render(){
+ document.documentElement.lang=S.lang;document.body.classList.toggle('bn',S.lang==='bn');
+ const allowed=ROUTES[S.role];if(route!=='done'&&!allowed.includes(route))route='dashboard';
+ document.getElementById('coName').textContent=t('co');document.getElementById('coSub').textContent=t('sub');document.getElementById('sideFoot').textContent=t('foot');
+ document.getElementById('roleLbl').textContent=t('roleLbl');document.getElementById('resetBtn').textContent=t('reset');
+ const rs=document.getElementById('role');[...rs.options].forEach(o=>o.textContent=t(o.value));rs.value=S.role;
+ document.getElementById('lEn').classList.toggle('on',S.lang==='en');document.getElementById('lBn').classList.toggle('on',S.lang==='bn');
+ document.getElementById('dateNote').textContent=(S.lang==='bn'?'রবিবার, ':'Sunday, ')+dt('2026-12-13');
+ const cur=route==='done'?'sale':route;
+ document.getElementById('nav').innerHTML=allowed.map(k=>`<a class="nav ${k===cur?'on':''}" href="#${k}">${ico(k)}<span>${t(k)}</span>${k==='approvals'&&S.appr.length?`<span class="badge">${num(S.appr.length)}</span>`:''}</a>`).join('');
+ document.getElementById('view').innerHTML=(V[route]||V.dashboard)();
+ if(route==='production')needUpd();
+ document.getElementById('side').classList.remove('open');
+}
+function go(r){if(location.hash==='#'+r)render();else location.hash=r;}
+window.addEventListener('hashchange',()=>{route=(location.hash||'#dashboard').slice(1);render();window.scrollTo(0,0);});
+/* ---------- actions ---------- */
+function reprice(){const p=party(S.cart.party);S.cart.lines.forEach(l=>{const x=prod(l.sku);l.price=p.cat==='ws'?x.ws:x.rt;});}
+function addUnit(s){
+ s=s.trim().toUpperCase();if(!s)return;
+ const u=S.units.find(x=>x.s===s);
+ if(!u)return toast(`${t('notfound')}: ${s}`,1);
+ if(u.st==='sold')return toast(`${t('already')} ${u.inv}`,1);
+ if(S.cart.lines.some(l=>l.serials.includes(s)))return toast(t('incart'),1);
+ const p=party(S.cart.party),x=prod(u.sku);let l=S.cart.lines.find(l=>l.sku===u.sku&&!l.set);
+ if(!l){l={sku:u.sku,qty:0,price:p.cat==='ws'?x.ws:x.rt,disc:0,serials:[],cost:x.cost};S.cart.lines.push(l);}
+ l.qty++;l.serials.push(s);render();toast(`✓ ${pn(u.sku)}`);
+ const el=document.getElementById('scanIn');if(el)el.focus();
+}
+function freeUnits(sku,n){const used=new Set(S.cart.lines.flatMap(l=>l.serials));return S.units.filter(u=>u.sku===sku&&u.st==='stock'&&!used.has(u.s)).slice(0,n);}
+function pick(){
+ const sku=document.getElementById('pickSku').value,q=Math.max(1,parseInt(document.getElementById('pickQty').value)||1);if(!sku)return;
+ const p=party(S.cart.party),x=prod(sku);const set=SETS.find(s=>s.sku===sku);
+ if(set){const got=[];for(const [c,cq] of set.comps){const us=freeUnits(c,cq*q);if(us.length<cq*q)return toast(`${t('nostock')} ${pn(c)}`,1);got.push(...us.map(u=>u.s));}
+  const cost=set.comps.reduce((a,[c,cq])=>a+prod(c).cost*cq,0);
+  let l=S.cart.lines.find(l=>l.sku===sku);if(!l){l={sku,qty:0,price:p.cat==='ws'?x.ws:x.rt,disc:0,serials:[],cost,set:true};S.cart.lines.push(l);}
+  l.qty+=q;l.serials.push(...got);}
+ else{const us=freeUnits(sku,q);if(us.length<q)return toast(`${t('nostock')} ${pn(sku)}`,1);
+  let l=S.cart.lines.find(l=>l.sku===sku&&!l.set);if(!l){l={sku,qty:0,price:p.cat==='ws'?x.ws:x.rt,disc:0,serials:[],cost:x.cost};S.cart.lines.push(l);}
+  l.qty+=q;l.serials.push(...us.map(u=>u.s));}
+ render();
+}
+function confirmSale(){
+ const c=S.cart;if(!c.lines.length)return;
+ const no='SI-2627-'+pad(S.seq.SI++,5);
+ const v={no,date:'2026-12-13',party:c.party,lines:c.lines.map(l=>({...l,serials:[...l.serials]})),disc:c.idisc||0,ver:1,st:'ok',by:S.role,live:true,hist:[]};
+ const tot=invTot(v);v.paid=c.pay==='cash'?tot:0;S.invoices.push(v);
+ v.lines.forEach(l=>l.serials.forEach(s=>{const u=S.units.find(x=>x.s===s);Object.assign(u,{st:'sold',inv:no,party:c.party,sd:'2026-12-13',price:l.set?Math.round(u.cost*l.price/l.cost):l.price});}));
+ const p=party(c.party);p.led.push({d:'2026-12-13',ref:no,k:'invoice',dr:tot,cr:0});
+ if(v.paid)p.led.push({d:'2026-12-13',ref:'RV-2627-'+pad(S.seq.RV++,5),k:'receipt',dr:0,cr:v.paid});
+ addLog(`Confirmed ${no} for ${p.n}: ${tk(tot)}${v.paid?' (cash)':' (credit)'}${v.lines.some(l=>l.disc)||v.disc?' with discount':''}`);
+ S.last=no;S.cart={party:c.party,lines:[],idisc:0,pay:'credit'};go('done');
+}
+function applyEdit(v,newp,how){
+ const old=invTot(v);v.hist.push({ver:v.ver,lines:v.lines.map(l=>({...l}))});
+ v.lines.forEach(l=>{if(newp[l.sku]!==undefined)l.price=newp[l.sku];});v.ver++;v.st='ok';
+ const d=invTot(v)-old,p=party(v.party);if(d)p.led.push({d:'2026-12-13',ref:v.no+' v'+v.ver,k:'edited',dr:d>0?d:0,cr:d<0?-d:0});
+ addLog(`${how} edit on ${v.no}: total ${tk(old)} → ${tk(invTot(v))} (now v${v.ver})`);
+}
+function editModal(no){
+ const v=S.invoices.find(x=>x.no===no);
+ modal(`<h2>${t(S.role==='owner'?'edit':'reqedit')}: ${v.no}</h2><p class="note">${esc(party(v.party).n)} · v${num(v.ver)}</p>
+ <div class="scroll"><table><thead><tr><th>${t('item')}</th><th class="r">${t('qty')}</th><th class="r">${t('price')}</th></tr></thead><tbody>${v.lines.map((l,i)=>`<tr><td>${pn(l.sku)}</td><td class="r">${num(l.qty)}</td><td class="r"><input type="number" min="0" id="ep${i}" value="${l.price}" style="width:120px" aria-label="${t('price')}"></td></tr>`).join('')}</tbody></table></div>
+ <label style="display:grid;gap:4px;margin:12px 0"><span class="note">${t('reason')}</span><textarea id="eReason" rows="2">${S.lang==='bn'?'বাজারদর অনুযায়ী দাম সমন্বয়':'Price adjusted to current market rate'}</textarea></label>
+ <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn red" data-act="esave" data-no="${no}">${t('save')}</button><button class="btn ghost" data-act="mclose">${t('cancel')}</button></div>`);
+}
+function invModal(no){
+ const v=S.invoices.find(x=>x.no===no),p=party(v.party),tot=invTot(v),sub=v.lines.reduce((a,l)=>a+lineTot(l),0);
+ modal(`<div class="inv-doc"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><div style="font:700 20px 'Inter Tight','Noto Sans Bengali'">${t('co')}</div><div style="color:#555;font-size:13px">Tejgaon I/A, Dhaka · 01700-555000</div></div><div style="text-align:end"><div style="font:700 18px 'Inter Tight','Noto Sans Bengali'">${t('invoice')} ${v.no}</div><div style="font-size:13px">${dt(v.date)} · v${num(v.ver)}</div></div></div>
+ <p style="margin:16px 0 8px"><b>${t('billto')}:</b> ${esc(p.n)} ${p.ph?'· '+esc(p.ph):''}</p>
+ <table><thead><tr><th>${t('item')}</th><th class="r">${t('qty')}</th><th class="r">${t('price')}</th><th class="r">${t('total')}</th></tr></thead><tbody>${v.lines.map(l=>`<tr><td>${pn(l.sku)}${l.disc?`<br><small>${t('disc')} ${tk(l.disc)}</small>`:''}</td><td class="r">${num(l.qty)}</td><td class="r">${tk(l.price)}</td><td class="r">${tk(lineTot(l))}</td></tr>`).join('')}</tbody></table>
+ <div class="tot" style="margin-top:12px"><div><span>${t('subtotal')}</span><span>${tk(sub)}</span></div>${v.disc?`<div><span>${t('invdisc')} (${num(v.disc)}%)</span><span>−${tk(sub-tot)}</span></div>`:''}<div class="g" style="border-color:#111"><span>${t('grand')}</span><span>${tk(tot)}</span></div><div><span>${t('paid')}</span><span>${tk(v.paid)}</span></div><div><span>${t('due')}</span><b>${tk(tot-v.paid)}</b></div></div>
+ <p style="color:#555;font-size:13px;margin-top:16px">${t('thanks')} · ${t('foot')}</p></div>
+ <div style="margin-top:12px"><button class="btn ghost" data-act="mclose">${t('close')}</button></div>`);
+}
+function modal(h){document.getElementById('modalBody').innerHTML=h;document.getElementById('modal').classList.add('show');}
+function mclose(){document.getElementById('modal').classList.remove('show');}
+function needUpd(){const sku=document.getElementById('peSku')?.value,q=parseInt(document.getElementById('peQty')?.value)||0,el=document.getElementById('peNeed');if(!el||!sku)return;const p=prod(sku),f=S.fabric.find(x=>x.c===p.fab);el.textContent=`${t('fabneed')}: ${num(p.kg*q,1)} ${t('kg')} ${f.n[S.lang]} (${t('instock')} ${num(f.kg,1)})`;}
+function produce(){
+ const sku=document.getElementById('peSku').value,q=Math.max(1,parseInt(document.getElementById('peQty').value)||0),p=prod(sku),f=S.fabric.find(x=>x.c===p.fab),need=+(p.kg*q).toFixed(3);
+ if(need>f.kg)return toast(t('nofab'),1);
+ f.kg=+(f.kg-need).toFixed(3);const no='PE-2627-'+pad(S.seq.PE++,5);
+ const start=S.units.filter(u=>u.sku===sku).length+101+900;const made=[];
+ for(let i=0;i<q;i++){const s=`${sku}-2612-${pad(start+i,6)}`;S.units.push({s,sku,st:'stock',made:'2026-12-13',pe:no,cost:p.cost});made.push(s);}
+ S.lastPE={no,sku,units:made};addLog(`Recorded ${no}: ${q} × ${p.n.en}, issued ${need} kg ${f.n.en}; ${q} barcode labels created`);render();toast(`✓ ${no}`);
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-act]');
+ if(e.target.id==='modal')return mclose();
+ if(!b)return;const a=b.dataset.act;
+ if(a==='scan'){addUnit(document.getElementById('scanIn').value);}
+ else if(a==='sample'){addUnit(b.dataset.s);}
+ else if(a==='pick'){pick();}
+ else if(a==='rm'){S.cart.lines.splice(+b.dataset.i,1);render();}
+ else if(a==='confirm'){confirmSale();}
+ else if(a==='newsale'){go('sale');}
+ else if(a==='viewinv'){invModal(b.dataset.no);}
+ else if(a==='edit'){editModal(b.dataset.no);}
+ else if(a==='mclose'){mclose();}
+ else if(a==='esave'){
+  const v=S.invoices.find(x=>x.no===b.dataset.no),newp={};v.lines.forEach((l,i)=>{const n=Math.max(0,parseFloat(document.getElementById('ep'+i).value)||0);if(n!==l.price)newp[l.sku]=n;});
+  const reason=document.getElementById('eReason').value.trim()||'—';mclose();
+  if(!Object.keys(newp).length)return;
+  if(S.role==='owner'){applyEdit(v,newp,'Self-approved');render();toast(t('selfapp'));}
+  else{S.appr.push({id:Date.now(),inv:v.no,by:S.role,reason,newp,at:nowStr()});v.st='req';addLog(`Requested edit on ${v.no}: ${reason}`);render();toast(t('sentapp'));}
+ }
+ else if(a==='appr'||a==='rej'){
+  const i=S.appr.findIndex(x=>x.id==b.dataset.id),r=S.appr[i],v=S.invoices.find(x=>x.no===r.inv);S.appr.splice(i,1);
+  if(a==='appr')applyEdit(v,r.newp,'Approved by Owner:');else{v.st='ok';addLog(`Rejected edit request on ${v.no}`);}
+  render();toast(a==='appr'?`✓ ${t('approve')}`:t('reject'));
+ }
+ else if(a==='sort'){S.sort=b.dataset.k;render();}
+ else if(a==='selp'){S.sel=b.dataset.id;if(route==='parties')render();}
+ else if(a==='produce'){produce();}
+ else if(a==='look'){S.look=document.getElementById('lookIn').value;render();}
+ else if(a==='lookx'){S.look=b.dataset.s;render();}
+ else if(a==='walog'){addLog(`Shared ${b.dataset.no} on WhatsApp`);}
+});
+document.addEventListener('change',e=>{
+ const id=e.target.id;
+ if(id==='cust'){S.cart.party=e.target.value;reprice();render();}
+ else if(id==='idisc'){S.cart.idisc=Math.min(100,Math.max(0,parseFloat(e.target.value)||0));render();}
+ else if(id==='pay'){S.cart.pay=e.target.value;}
+ else if(e.target.dataset.act==='ldisc'){const l=S.cart.lines[+e.target.dataset.i];l.disc=Math.min(l.qty*l.price,Math.max(0,parseFloat(e.target.value)||0));render();}
+ else if(id==='peSku'||id==='peQty'){needUpd();}
+ else if(id==='role'){S.role=e.target.value;addLog('Signed in');S.cart.lines=[];render();toast(`${t('roleLbl')}: ${t(S.role)}`);}
+});
+document.addEventListener('input',e=>{if(e.target.id==='peQty')needUpd();});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Enter'&&e.target.id==='scanIn'){e.preventDefault();addUnit(e.target.value);}
+ if(e.key==='Enter'&&e.target.id==='lookIn'){e.preventDefault();S.look=e.target.value;render();}
+ if(e.key==='Enter'&&e.target.matches('tr.click')){S.sel=e.target.dataset.id;render();}
+ if(e.key==='Escape')mclose();
+});
+document.getElementById('lEn').onclick=()=>{S.lang='en';render();};
+document.getElementById('lBn').onclick=()=>{S.lang='bn';render();};
+document.getElementById('resetBtn').onclick=()=>{seed();route='dashboard';go('dashboard');toast('↺');};
+document.getElementById('menuBtn').onclick=()=>document.getElementById('side').classList.toggle('open');
+route=(location.hash||'#dashboard').slice(1);
+render();
+}
+</script>
+</body>
+</html>
