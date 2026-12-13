@@ -1,0 +1,2550 @@
+// FCM — database schema for dbdiagram.io
+// Generated from database/schema/fcm_schema.sql by database/tools/generate_dbml.py.
+// Do not edit by hand: change the schema, then re-run the generator.
+// Open https://dbdiagram.io/d, clear the editor and paste this whole file.
+
+Project FCM {
+  database_type: 'PostgreSQL'
+  Note: 'Accounting and management system for a home-textile factory. PostgreSQL 16. money_bdt = numeric(18,2), qty = numeric(18,3), unit_cost = numeric(18,4).'
+}
+
+// ===== Access =====
+Table users {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  name varchar(120) [not null]
+  username citext [not null, unique]
+  phone varchar(15)
+  email citext
+  password varchar(255) [not null]
+  locale varchar(2) [not null, default: 'bn', note: 'one of: en, bn']
+  bangla_digits boolean [not null, default: false]
+  two_factor_secret text
+  two_factor_recovery_codes text
+  two_factor_confirmed_at timestamptz
+  must_change_password boolean [not null, default: true]
+  is_active boolean [not null, default: true]
+  last_login_at timestamptz
+  remember_token varchar(100)
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table roles {
+  id bigint [pk, increment]
+  name varchar(125) [not null]
+  guard_name varchar(125) [not null, default: 'web']
+  name_bn varchar(125)
+  is_system boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (name, guard_name) [unique]
+  }
+}
+
+Table permissions {
+  id bigint [pk, increment]
+  name varchar(125) [not null]
+  guard_name varchar(125) [not null, default: 'web']
+  module varchar(30) [not null]
+  description_en varchar(255)
+  description_bn varchar(255)
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (name, guard_name) [unique]
+  }
+}
+
+Table model_has_roles {
+  role_id bigint [not null]
+  model_type varchar(255) [not null]
+  model_id bigint [not null]
+
+  indexes {
+    (role_id, model_id, model_type) [pk]
+    (model_id, model_type) [name: 'model_has_roles_model']
+  }
+}
+
+Table model_has_permissions {
+  permission_id bigint [not null]
+  model_type varchar(255) [not null]
+  model_id bigint [not null]
+
+  indexes {
+    (permission_id, model_id, model_type) [pk]
+    (model_id, model_type) [name: 'model_has_permissions_model']
+  }
+}
+
+Table role_has_permissions {
+  permission_id bigint [not null]
+  role_id bigint [not null]
+
+  indexes {
+    (permission_id, role_id) [pk]
+  }
+}
+
+Table permission_scopes {
+  user_id bigint [not null]
+  permission_id bigint [not null]
+  scope varchar(3) [not null, note: 'one of: own, all']
+
+  indexes {
+    (user_id, permission_id) [pk]
+  }
+}
+
+Table role_default_scopes {
+  role_id bigint [not null]
+  permission_id bigint [not null]
+  scope varchar(3) [not null, note: 'one of: own, all']
+
+  indexes {
+    (role_id, permission_id) [pk]
+  }
+}
+
+Table user_permission_denials {
+  user_id bigint [not null]
+  permission_id bigint [not null]
+  reason varchar(255)
+  denied_by bigint [not null]
+  denied_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, permission_id) [pk]
+  }
+}
+
+Table role_ip_allowlist {
+  id bigint [pk, increment]
+  role_id bigint [not null]
+  cidr cidr [not null]
+  note varchar(100)
+
+  indexes {
+    (role_id, cidr) [unique]
+  }
+}
+
+Table login_attempts {
+  id bigint [pk, increment]
+  username citext [not null]
+  user_id bigint
+  ip inet [not null]
+  user_agent varchar(255)
+  succeeded boolean [not null]
+  reason varchar(30)
+  attempted_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (`ip, attempted_at DESC`) [name: 'login_attempts_ip_time']
+    (`username, attempted_at DESC`) [name: 'login_attempts_user_time']
+  }
+}
+
+// ===== Core & audit =====
+Table companies {
+  id bigint [pk, increment]
+  name_en varchar(150) [not null]
+  name_bn varchar(150)
+  address_en text
+  address_bn text
+  phone varchar(30)
+  email citext
+  logo_path varchar(255)
+  invoice_footer_en text
+  invoice_footer_bn text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table settings {
+  key varchar(80) [pk]
+  value jsonb [not null]
+  description varchar(255)
+  updated_by bigint
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table fiscal_years {
+  id bigint [pk, increment]
+  code varchar(9) [not null, unique]
+  short_code varchar(4) [not null, unique]
+  start_date date [not null]
+  end_date date [not null]
+  status varchar(10) [not null, default: 'open', note: 'one of: open, closed']
+
+  Note: 'Rules: CHECK ((end_date > start_date))'
+}
+
+Table periods {
+  id bigint [pk, increment]
+  fiscal_year_id bigint [not null]
+  period_no smallint [not null]
+  start_date date [not null]
+  end_date date [not null]
+  status varchar(10) [not null, default: 'open', note: 'one of: open, closed']
+  closed_by bigint
+  closed_at timestamptz
+
+  indexes {
+    (fiscal_year_id, period_no) [unique]
+    (start_date, end_date) [name: 'periods_dates']
+  }
+
+  Note: 'Rules: CHECK ((end_date >= start_date)) | CHECK (((period_no >= 1) AND (period_no <= 12)))'
+}
+
+Table number_series {
+  id bigint [pk, increment]
+  doc_type varchar(4) [not null]
+  fiscal_year_id bigint [not null]
+  prefix varchar(6) [not null]
+  next_no integer [not null, default: 1]
+  padding smallint [not null, default: 5]
+
+  indexes {
+    (doc_type, fiscal_year_id) [unique]
+  }
+
+  Note: 'Rules: CHECK ((next_no > 0))'
+}
+
+Table attachments {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  attachable_type varchar(40) [not null]
+  attachable_id bigint [not null]
+  disk_path varchar(255) [not null]
+  original_name varchar(255) [not null]
+  mime_type varchar(100) [not null]
+  size_bytes integer [not null]
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (attachable_type, attachable_id) [name: 'attachments_owner']
+  }
+
+  Note: 'Rules: CHECK ((size_bytes > 0))'
+}
+
+Table notifications {
+  id uuid [pk]
+  type varchar(255) [not null]
+  notifiable_type varchar(255) [not null]
+  notifiable_id bigint [not null]
+  data jsonb [not null]
+  read_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (notifiable_type, notifiable_id, read_at) [name: 'notifications_notifiable']
+  }
+}
+
+Table print_templates {
+  id bigint [pk, increment]
+  doc_type varchar(30) [not null]
+  layout varchar(10) [not null, note: 'one of: a4, thermal80, label']
+  locale varchar(2) [not null, note: 'one of: en, bn']
+  view_name varchar(120) [not null]
+  is_default boolean [not null, default: true]
+
+  indexes {
+    (doc_type, layout, locale, view_name) [unique]
+  }
+}
+
+Table audit_logs {
+  id bigint [pk, increment]
+  occurred_at timestamptz [not null, default: `now()`]
+  user_id bigint
+  roles "text[]"
+  ip inet
+  user_agent varchar(255)
+  event varchar(40) [not null]
+  module varchar(30) [not null]
+  subject_type varchar(40)
+  subject_id bigint
+  doc_no varchar(20)
+  changes jsonb
+  reason text
+  prev_hash char(64) [not null]
+  hash char(64) [not null, unique]
+
+  indexes {
+    (subject_type, subject_id) [name: 'audit_logs_subject']
+    (`occurred_at DESC`) [name: 'audit_logs_time']
+    (`user_id, occurred_at DESC`) [name: 'audit_logs_user']
+  }
+}
+
+Table approval_requests {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  action varchar(50) [not null]
+  subject_type varchar(40) [not null]
+  subject_id bigint [not null]
+  payload jsonb [not null]
+  reason text [not null]
+  status varchar(15) [not null, default: 'pending', note: 'one of: pending, approved, rejected, withdrawn, self_approved']
+  requested_by bigint [not null]
+  requested_at timestamptz [not null, default: `now()`]
+  decided_by bigint
+  decided_at timestamptz
+  decision_note text
+
+  indexes {
+    (`status, requested_at) WHERE ((status)::text = 'pending'::text`) [name: 'approval_requests_pending']
+    (subject_type, subject_id) [name: 'approval_requests_subject']
+  }
+
+  Note: 'Rules: CHECK ((((status)::text = \'self_approved\'::text) OR (decided_by IS NULL) OR (decided_by <> requested_by)))'
+}
+
+// ===== Parties & accounting =====
+Table parties {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  code varchar(20) [not null, unique]
+  name_en varchar(150) [not null]
+  name_bn varchar(150)
+  party_type varchar(10) [not null, note: 'one of: customer, supplier, both']
+  customer_category varchar(10) [note: 'one of: wholesale, retail']
+  phone varchar(15)
+  address text
+  contact_person varchar(100)
+  credit_limit numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  payment_terms_days integer [not null, default: 0]
+  notes text
+  is_walk_in boolean [not null, default: false]
+  is_active boolean [not null, default: true]
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (`lower((name_en)::text)`) [name: 'parties_name']
+    (is_walk_in) [unique, name: 'parties_one_walk_in', note: 'WHERE is_walk_in']
+    (`phone) WHERE (is_active AND (phone IS NOT NULL)`) [unique, name: 'parties_phone_active']
+  }
+
+  Note: 'Rules: CHECK ((((party_type)::text = \'supplier\'::text) OR (customer_category IS NOT NULL))) | CHECK (((credit_limit)::numeric >= (0)::numeric)) | CHECK ((payment_terms_days >= 0)) | CHECK (((phone)::text ~ \'^01[3-9][0-9]{8}$\'::text))'
+}
+
+Table party_balances {
+  party_id bigint [pk]
+  receivable numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  payable numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  balance numeric(18,2) [default: `((receivable)::numeric - (payable)::numeric)`, note: 'domain money_bdt']
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table party_opening_balances {
+  id bigint [pk, increment]
+  party_id bigint [not null, unique]
+  side varchar(10) [not null, note: 'one of: receivable, payable']
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+  as_of_date date [not null]
+  journal_entry_id bigint
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric))'
+}
+
+Table contra_settlements {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric))'
+}
+
+Table accounts {
+  id bigint [pk, increment]
+  code varchar(20) [not null, unique]
+  name_en varchar(120) [not null]
+  name_bn varchar(120)
+  account_group varchar(15) [not null, note: 'one of: asset, liability, equity, income, cost_of_sales, expense']
+  parent_id bigint
+  is_header boolean [not null, default: false]
+  system_key varchar(40) [unique]
+  is_control boolean [not null, default: false]
+  cash_kind varchar(10) [note: 'one of: cash, bank, bkash, nagad']
+  bank_name varchar(80)
+  bank_account_no varchar(40)
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (parent_id) [name: 'accounts_parent']
+  }
+
+  Note: 'Rules: CHECK (((cash_kind IS NULL) OR ((account_group)::text = \'asset\'::text)))'
+}
+
+Table journal_entries {
+  id bigint [pk, increment]
+  entry_date date [not null]
+  period_id bigint [not null]
+  source_type varchar(40) [not null]
+  source_id bigint [not null]
+  source_version integer [not null, default: 1]
+  reverses_entry_id bigint [unique]
+  narration text
+  posted_by bigint [not null]
+  posted_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (entry_date) [name: 'journal_entries_date']
+    (source_type, source_id) [name: 'journal_entries_source']
+  }
+}
+
+Table journal_lines {
+  id bigint [pk, increment]
+  journal_entry_id bigint [not null]
+  account_id bigint [not null]
+  party_id bigint
+  employee_id bigint
+  debit numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  credit numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  line_memo varchar(255)
+
+  indexes {
+    (account_id, journal_entry_id) [name: 'journal_lines_account']
+    (`employee_id) WHERE (employee_id IS NOT NULL`) [name: 'journal_lines_employee']
+    (journal_entry_id) [name: 'journal_lines_entry']
+    (`party_id) WHERE (party_id IS NOT NULL`) [name: 'journal_lines_party']
+  }
+
+  Note: 'Rules: CHECK ((((debit)::numeric = (0)::numeric) OR ((credit)::numeric = (0)::numeric))) | CHECK ((((debit)::numeric > (0)::numeric) OR ((credit)::numeric > (0)::numeric))) | CHECK (((credit)::numeric >= (0)::numeric)) | CHECK (((debit)::numeric >= (0)::numeric))'
+}
+
+Table vouchers {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  voucher_type varchar(10) [not null, note: 'one of: journal, payment, receipt, contra']
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  narration text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table voucher_lines {
+  id bigint [pk, increment]
+  voucher_id bigint [not null]
+  line_no integer [not null]
+  account_id bigint [not null]
+  debit numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  credit numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  line_memo varchar(255)
+
+  indexes {
+    (voucher_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK ((((debit)::numeric = (0)::numeric) OR ((credit)::numeric = (0)::numeric))) | CHECK (((credit)::numeric >= (0)::numeric)) | CHECK (((debit)::numeric >= (0)::numeric))'
+}
+
+Table bank_reconciliations {
+  id bigint [pk, increment]
+  account_id bigint [not null]
+  statement_date date [not null]
+  statement_balance numeric(18,2) [not null, note: 'domain money_bdt']
+  status varchar(10) [not null, default: 'open', note: 'one of: open, completed']
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (account_id, statement_date) [unique]
+  }
+}
+
+Table bank_reconciliation_lines {
+  bank_reconciliation_id bigint [not null]
+  journal_line_id bigint [not null, unique]
+  cleared_on date [not null]
+
+  indexes {
+    (bank_reconciliation_id, journal_line_id) [pk]
+  }
+}
+
+Table expense_categories {
+  id bigint [pk, increment]
+  code varchar(20) [not null, unique]
+  name_en varchar(100) [not null]
+  name_bn varchar(100)
+  account_id bigint [not null]
+  cost_class varchar(20) [not null, note: 'one of: factory_overhead, selling, administrative']
+  is_active boolean [not null, default: true]
+}
+
+Table expenses {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  expense_category_id bigint [not null]
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+  paid_from_account_id bigint
+  party_id bigint
+  vehicle_id bigint
+  van_trip_id bigint
+  asset_id bigint
+  recurring_expense_id bigint
+  description varchar(255)
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (expense_category_id, doc_date) [name: 'expenses_category_date']
+  }
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric)) | CHECK (((paid_from_account_id IS NOT NULL) OR (party_id IS NOT NULL)))'
+}
+
+Table recurring_expenses {
+  id bigint [pk, increment]
+  expense_category_id bigint [not null]
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+  day_of_month smallint [not null]
+  party_id bigint
+  description varchar(255)
+  is_active boolean [not null, default: true]
+  last_generated_period_id bigint
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric)) | CHECK (((day_of_month >= 1) AND (day_of_month <= 28)))'
+}
+
+// ===== Catalog =====
+Table item_categories {
+  id bigint [pk, increment]
+  code varchar(20) [not null, unique]
+  name_en varchar(100) [not null]
+  name_bn varchar(100)
+  parent_id bigint
+  is_active boolean [not null, default: true]
+}
+
+Table items {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  code varchar(40) [not null, unique]
+  name_en varchar(150) [not null]
+  name_bn varchar(150)
+  kind varchar(12) [not null, note: 'one of: raw, accessory, finished']
+  category_id bigint
+  stock_uom varchar(10) [not null, note: 'one of: kg, pcs, m, yd, roll, box']
+  purchase_uom varchar(10) [note: 'one of: kg, pcs, m, yd, roll, box']
+  purchase_conversion numeric(18,3) [not null, default: 1, note: 'domain qty']
+  reorder_level numeric(18,3) [not null, default: 0, note: 'domain qty']
+  is_serial_tracked boolean [not null, default: false]
+  is_active boolean [not null, default: true]
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (kind) [name: 'items_kind', note: 'WHERE is_active']
+  }
+
+  Note: 'Rules: CHECK ((((kind)::text <> \'finished\'::text) OR (((stock_uom)::text = \'pcs\'::text) AND is_serial_tracked))) | CHECK (((purchase_conversion)::numeric > (0)::numeric)) | CHECK (((reorder_level)::numeric >= (0)::numeric))'
+}
+
+Table products {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  code varchar(20) [not null, unique]
+  name_en varchar(120) [not null]
+  name_bn varchar(120)
+  category_id bigint
+  description_en text
+  description_bn text
+  is_outsourced boolean [not null, default: false]
+  is_active boolean [not null, default: true]
+  created_by bigint
+  updated_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table product_images {
+  id bigint [pk, increment]
+  product_id bigint [not null]
+  path varchar(255) [not null]
+  sort_order smallint [not null, default: 0]
+  alt_en varchar(150)
+  alt_bn varchar(150)
+}
+
+Table attributes {
+  id bigint [pk, increment]
+  code varchar(20) [not null, unique]
+  name_en varchar(60) [not null]
+  name_bn varchar(60)
+}
+
+Table attribute_values {
+  id bigint [pk, increment]
+  attribute_id bigint [not null]
+  code varchar(20) [not null]
+  name_en varchar(60) [not null]
+  name_bn varchar(60)
+  sort_order smallint [not null, default: 0]
+
+  indexes {
+    (attribute_id, code) [unique]
+  }
+}
+
+Table variants {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  product_id bigint [not null]
+  item_id bigint [not null, unique]
+  sku varchar(40) [not null, unique]
+  is_custom boolean [not null, default: false]
+  labour_fabric_kg numeric(18,3) [note: 'domain qty']
+  is_active boolean [not null, default: true]
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (product_id) [name: 'variants_product']
+  }
+}
+
+Table variant_attribute_values {
+  variant_id bigint [not null]
+  attribute_value_id bigint [not null]
+
+  indexes {
+    (variant_id, attribute_value_id) [pk]
+  }
+}
+
+Table product_sets {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  sku varchar(40) [not null, unique]
+  name_en varchar(150) [not null]
+  name_bn varchar(150)
+  is_active boolean [not null, default: true]
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table product_set_components {
+  set_id bigint [not null]
+  variant_id bigint [not null]
+  qty numeric(18,3) [not null, note: 'domain qty']
+
+  indexes {
+    (set_id, variant_id) [pk]
+  }
+
+  Note: 'Rules: CHECK ((((qty)::numeric > (0)::numeric) AND ((qty)::numeric = trunc((qty)::numeric))))'
+}
+
+Table boms {
+  id bigint [pk, increment]
+  variant_id bigint [not null]
+  version integer [not null]
+  effective_from date [not null]
+  fabric_kg numeric(18,3) [not null, note: 'domain qty']
+  notes text
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (variant_id, effective_from) [unique]
+    (variant_id, version) [unique]
+  }
+
+  Note: 'Rules: CHECK (((fabric_kg)::numeric >= (0)::numeric))'
+}
+
+Table bom_lines {
+  id bigint [pk, increment]
+  bom_id bigint [not null]
+  item_id bigint [not null]
+  qty numeric(18,3) [not null, note: 'domain qty']
+
+  indexes {
+    (bom_id, item_id) [unique]
+  }
+
+  Note: 'Rules: CHECK (((qty)::numeric > (0)::numeric))'
+}
+
+Table prices {
+  id bigint [pk, increment]
+  variant_id bigint
+  set_id bigint
+  wholesale_price numeric(18,2) [not null, note: 'domain money_bdt']
+  retail_price numeric(18,2) [not null, note: 'domain money_bdt']
+  effective_from date [not null]
+  reason varchar(255)
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (`set_id, effective_from) WHERE (set_id IS NOT NULL`) [unique, name: 'prices_set_date']
+    (`variant_id, effective_from) WHERE (variant_id IS NOT NULL`) [unique, name: 'prices_variant_date']
+  }
+
+  Note: 'Rules: CHECK ((num_nonnulls(variant_id, set_id) = 1)) | CHECK (((retail_price)::numeric > (0)::numeric)) | CHECK (((wholesale_price)::numeric > (0)::numeric))'
+}
+
+Table custom_size_rates {
+  id bigint [pk, increment]
+  product_id bigint [not null]
+  fabric_value_id bigint [not null]
+  rate_per_sqft numeric(18,2) [not null, note: 'domain money_bdt']
+  minimum_price numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  fabric_kg_per_sqft numeric(18,3) [not null, note: 'domain qty']
+  effective_from date [not null]
+
+  indexes {
+    (product_id, fabric_value_id, effective_from) [unique]
+  }
+
+  Note: 'Rules: CHECK (((fabric_kg_per_sqft)::numeric > (0)::numeric)) | CHECK (((rate_per_sqft)::numeric > (0)::numeric))'
+}
+
+Table custom_size_specs {
+  variant_id bigint [pk]
+  product_id bigint [not null]
+  fabric_value_id bigint [not null]
+  length_in numeric(7,2) [not null]
+  width_in numeric(7,2) [not null]
+  area_sqft numeric(9,3) [default: `((length_in * width_in) / 144.0)`]
+  fabric_kg numeric(18,3) [not null, note: 'domain qty']
+  sales_order_line_id bigint
+
+  Note: 'Rules: CHECK ((length_in > (0)::numeric)) | CHECK ((width_in > (0)::numeric))'
+}
+
+// ===== Inventory & units =====
+Table locations {
+  id bigint [pk, increment]
+  code varchar(20) [not null, unique]
+  name_en varchar(80) [not null]
+  name_bn varchar(80)
+  kind varchar(12) [not null, note: 'one of: warehouse, wip, vehicle, damaged, provider']
+  party_id bigint
+  is_active boolean [not null, default: true]
+
+  Note: 'Rules: CHECK ((((kind)::text <> \'provider\'::text) OR (party_id IS NOT NULL)))'
+}
+
+Table stock_movements {
+  id bigint [pk, increment]
+  movement_date date [not null]
+  item_id bigint [not null]
+  location_id bigint [not null]
+  qty_in numeric(18,3) [not null, default: 0, note: 'domain qty']
+  qty_out numeric(18,3) [not null, default: 0, note: 'domain qty']
+  unit_cost numeric(18,4) [not null, note: 'domain unit_cost']
+  value numeric(18,2) [not null, note: 'domain money_bdt']
+  source_type varchar(40) [not null]
+  source_id bigint [not null]
+  source_line_id bigint
+  source_version integer [not null, default: 1]
+  reverses_movement_id bigint [unique]
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (item_id, location_id, movement_date) [name: 'stock_movements_item_loc_date']
+    (source_type, source_id) [name: 'stock_movements_source']
+  }
+
+  Note: 'Rules: CHECK (((((qty_in)::numeric > (0)::numeric) AND ((qty_out)::numeric = (0)::numeric)) OR (((qty_out)::numeric > (0)::numeric) AND ((qty_in)::numeric = (0)::numeric)) OR (((qty_in)::numeric = (0)::numeric) AND ((qty_out)::numeric = (0)::numeric) AND ((value)::numeric <> (0)::numeric)))) | CHECK (((qty_in)::numeric >= (0)::numeric)) | CHECK (((qty_out)::numeric >= (0)::numeric)) | CHECK (((unit_cost)::numeric >= (0)::numeric))'
+}
+
+Table stock_balances {
+  item_id bigint [not null]
+  location_id bigint [not null]
+  qty_on_hand numeric(18,3) [not null, default: 0, note: 'domain qty']
+  avg_cost numeric(18,4) [not null, default: 0, note: 'domain unit_cost']
+  value numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (item_id, location_id) [pk]
+  }
+
+  Note: 'Rules: CHECK (((qty_on_hand)::numeric >= (0)::numeric))'
+}
+
+Table units {
+  id bigint [pk, increment]
+  serial varchar(40) [not null, unique]
+  variant_id bigint [not null]
+  status varchar(12) [not null, note: 'one of: in_stock, in_van, sold, damaged, at_provider, written_off']
+  location_id bigint
+  unit_cost numeric(18,4) [not null, note: 'domain unit_cost']
+  produced_by_type varchar(40) [not null]
+  produced_by_id bigint [not null]
+  produced_on date [not null]
+  sold_invoice_line_id bigint
+  label_printed_count smallint [not null, default: 0]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (`location_id) WHERE (location_id IS NOT NULL`) [name: 'units_location']
+    (variant_id, status) [name: 'units_variant_status']
+  }
+
+  Note: 'Rules: CHECK ((((status)::text = ANY ((ARRAY[\'sold\'::character varying, \'written_off\'::character varying])::text[])) = (location_id IS NULL)))'
+}
+
+Table unit_serial_counters {
+  variant_id bigint [not null]
+  yymm char(4) [not null]
+  last_no integer [not null, default: 0]
+
+  indexes {
+    (variant_id, yymm) [pk]
+  }
+}
+
+Table unit_events {
+  id bigint [pk, increment]
+  unit_id bigint [not null]
+  event varchar(20) [not null]
+  from_status varchar(12)
+  to_status varchar(12)
+  old_cost numeric(18,4) [note: 'domain unit_cost']
+  new_cost numeric(18,4) [note: 'domain unit_cost']
+  source_type varchar(40) [not null]
+  source_id bigint [not null]
+  user_id bigint
+  at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (unit_id, at) [name: 'unit_events_unit']
+  }
+}
+
+Table stock_adjustments {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  location_id bigint [not null]
+  reason varchar(15) [not null, note: 'one of: damage, wastage, count, van_missing, other']
+  source_type varchar(40)
+  source_id bigint
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  total_value numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table stock_adjustment_lines {
+  id bigint [pk, increment]
+  stock_adjustment_id bigint [not null]
+  line_no integer [not null]
+  item_id bigint [not null]
+  qty_change numeric(18,3) [not null, note: 'domain qty']
+  unit_cost numeric(18,4) [note: 'domain unit_cost']
+
+  indexes {
+    (stock_adjustment_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK (((qty_change)::numeric <> (0)::numeric))'
+}
+
+Table stock_adjustment_line_units {
+  line_id bigint [not null]
+  unit_id bigint [not null]
+
+  indexes {
+    (line_id, unit_id) [pk]
+  }
+}
+
+Table stock_counts {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  count_date date [not null]
+  location_id bigint [not null]
+  status varchar(12) [not null, default: 'open', note: 'one of: open, counted, posted, cancelled']
+  stock_adjustment_id bigint
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table stock_count_lines {
+  id bigint [pk, increment]
+  stock_count_id bigint [not null]
+  item_id bigint [not null]
+  system_qty numeric(18,3) [not null, note: 'domain qty']
+  counted_qty numeric(18,3) [note: 'domain qty']
+
+  indexes {
+    (stock_count_id, item_id) [unique]
+  }
+}
+
+Table stock_count_scans {
+  stock_count_id bigint [not null]
+  unit_id bigint [not null]
+  scanned_by bigint
+  scanned_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (stock_count_id, unit_id) [pk]
+  }
+}
+
+// ===== Purchase =====
+Table purchase_orders {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  expected_date date
+  status varchar(20) [not null, default: 'draft', note: 'one of: draft, confirmed, partly_received, received, closed, cancelled']
+  total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table purchase_order_lines {
+  id bigint [pk, increment]
+  purchase_order_id bigint [not null]
+  line_no integer [not null]
+  item_id bigint [not null]
+  qty numeric(18,3) [not null, note: 'domain qty']
+  rate numeric(18,4) [not null, note: 'domain unit_cost']
+  received_qty numeric(18,3) [not null, default: 0, note: 'domain qty']
+
+  indexes {
+    (purchase_order_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK (((qty)::numeric > (0)::numeric)) | CHECK (((rate)::numeric >= (0)::numeric))'
+}
+
+Table grns {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  purchase_order_id bigint
+  location_id bigint [not null]
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  billed boolean [not null, default: false]
+  supplier_challan_no varchar(40)
+  allocation_basis varchar(5) [not null, default: 'qty', note: 'one of: value, qty']
+  charges_total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table grn_lines {
+  id bigint [pk, increment]
+  grn_id bigint [not null]
+  line_no integer [not null]
+  item_id bigint [not null]
+  purchase_order_line_id bigint
+  qty numeric(18,3) [not null, note: 'domain qty']
+  provisional_rate numeric(18,4) [not null, note: 'domain unit_cost']
+  landed_cost numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+
+  indexes {
+    (grn_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK (((landed_cost)::numeric >= (0)::numeric)) | CHECK (((provisional_rate)::numeric >= (0)::numeric)) | CHECK (((qty)::numeric > (0)::numeric))'
+}
+
+Table grn_charges {
+  id bigint [pk, increment]
+  grn_id bigint [not null]
+  charge_type varchar(15) [not null, note: 'one of: transport, loading, other']
+  description varchar(255)
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+  paid_to_party_id bigint
+  paid_from_account_id bigint
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric)) | CHECK ((num_nonnulls(paid_to_party_id, paid_from_account_id) = 1))'
+}
+
+Table purchase_bills {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  supplier_bill_no varchar(40)
+  is_direct boolean [not null, default: false]
+  location_id bigint
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  version integer [not null, default: 1]
+  allocation_basis varchar(5) [not null, default: 'value', note: 'one of: value, qty']
+  subtotal numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  charges_total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  grand_total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  paid_total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  due_date date
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  cancelled_by bigint
+  cancelled_at timestamptz
+  cancel_reason text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (party_id, doc_date) [name: 'purchase_bills_party']
+  }
+
+  Note: 'Rules: CHECK (((NOT is_direct) OR (location_id IS NOT NULL)))'
+}
+
+Table purchase_bill_grns {
+  purchase_bill_id bigint [not null]
+  grn_id bigint [not null]
+
+  indexes {
+    (purchase_bill_id, grn_id) [pk]
+  }
+}
+
+Table purchase_bill_lines {
+  id bigint [pk, increment]
+  purchase_bill_id bigint [not null]
+  line_no integer [not null]
+  item_id bigint
+  expense_account_id bigint
+  grn_line_id bigint
+  description varchar(255)
+  qty numeric(18,3) [not null, note: 'domain qty']
+  rate numeric(18,4) [not null, note: 'domain unit_cost']
+  landed_cost numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  line_total numeric(18,2) [not null, note: 'domain money_bdt']
+
+  indexes {
+    (purchase_bill_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK ((num_nonnulls(item_id, expense_account_id) = 1)) | CHECK (((qty)::numeric > (0)::numeric)) | CHECK (((rate)::numeric >= (0)::numeric))'
+}
+
+Table purchase_bill_charges {
+  id bigint [pk, increment]
+  purchase_bill_id bigint [not null]
+  charge_type varchar(15) [not null, note: 'one of: transport, loading, other']
+  description varchar(255)
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+  paid_to_party_id bigint
+  paid_from_account_id bigint
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric))'
+}
+
+Table purchase_returns {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  purchase_bill_id bigint
+  location_id bigint [not null]
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  reason text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table purchase_return_lines {
+  id bigint [pk, increment]
+  purchase_return_id bigint [not null]
+  line_no integer [not null]
+  item_id bigint [not null]
+  purchase_bill_line_id bigint
+  qty numeric(18,3) [not null, note: 'domain qty']
+  rate numeric(18,4) [not null, note: 'domain unit_cost']
+
+  indexes {
+    (purchase_return_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK (((qty)::numeric > (0)::numeric))'
+}
+
+Table supplier_payments {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  paid_from_account_id bigint [not null]
+  method varchar(10) [not null, note: 'one of: cash, bank, bkash, nagad, cheque']
+  cheque_no varchar(30)
+  cheque_date date
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric)) | CHECK ((((method)::text <> \'cheque\'::text) OR (cheque_no IS NOT NULL)))'
+}
+
+Table payment_allocations {
+  id bigint [pk, increment]
+  supplier_payment_id bigint [not null]
+  purchase_bill_id bigint [not null]
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+
+  indexes {
+    (supplier_payment_id, purchase_bill_id) [unique]
+  }
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric))'
+}
+
+// ===== Production & outsourcing =====
+Table material_issues {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  from_location_id bigint [not null]
+  to_location_id bigint [not null]
+  sales_order_id bigint
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table material_issue_lines {
+  id bigint [pk, increment]
+  material_issue_id bigint [not null]
+  line_no integer [not null]
+  item_id bigint [not null]
+  qty numeric(18,3) [not null, note: 'domain qty']
+  unit_cost numeric(18,4) [note: 'domain unit_cost']
+
+  indexes {
+    (material_issue_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK (((qty)::numeric > (0)::numeric))'
+}
+
+Table production_entries {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  wip_location_id bigint [not null]
+  to_location_id bigint [not null]
+  batch_no varchar(30)
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table production_entry_lines {
+  id bigint [pk, increment]
+  production_entry_id bigint [not null]
+  line_no integer [not null]
+  variant_id bigint [not null]
+  qty numeric(18,3) [not null, note: 'domain qty']
+  bom_id bigint
+  fabric_kg_per_unit numeric(18,3) [note: 'domain qty']
+  sales_order_line_id bigint
+  standard_unit_cost numeric(18,4) [note: 'domain unit_cost']
+
+  indexes {
+    (production_entry_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK ((((qty)::numeric > (0)::numeric) AND ((qty)::numeric = trunc((qty)::numeric))))'
+}
+
+Table wastage_entries {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  location_id bigint [not null]
+  item_id bigint [not null]
+  qty numeric(18,3) [not null, note: 'domain qty']
+  reason varchar(255) [not null]
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  created_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: 'Rules: CHECK (((qty)::numeric > (0)::numeric))'
+}
+
+Table provider_rates {
+  id bigint [pk, increment]
+  party_id bigint [not null]
+  variant_id bigint
+  labour_rate numeric(18,2) [not null, note: 'domain money_bdt']
+  effective_from date [not null]
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (`party_id, COALESCE(variant_id, (0)::bigint), effective_from`) [unique, name: 'provider_rates_uniq']
+  }
+
+  Note: 'Rules: CHECK (((labour_rate)::numeric >= (0)::numeric))'
+}
+
+Table outsource_sends {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  from_location_id bigint [not null]
+  provider_location_id bigint [not null]
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table outsource_send_lines {
+  id bigint [pk, increment]
+  outsource_send_id bigint [not null]
+  line_no integer [not null]
+  item_id bigint [not null]
+  qty numeric(18,3) [not null, note: 'domain qty']
+
+  indexes {
+    (outsource_send_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK (((qty)::numeric > (0)::numeric))'
+}
+
+Table outsource_receives {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  provider_location_id bigint [not null]
+  to_location_id bigint [not null]
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  labour_total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table outsource_receive_lines {
+  id bigint [pk, increment]
+  outsource_receive_id bigint [not null]
+  line_no integer [not null]
+  variant_id bigint [not null]
+  qty numeric(18,3) [not null, note: 'domain qty']
+  labour_rate numeric(18,2) [not null, note: 'domain money_bdt']
+  material_unit_cost numeric(18,4) [note: 'domain unit_cost']
+
+  indexes {
+    (outsource_receive_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK ((((qty)::numeric > (0)::numeric) AND ((qty)::numeric = trunc((qty)::numeric))))'
+}
+
+Table costing_runs {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  period_id bigint [not null]
+  status varchar(12) [not null, default: 'calculated', note: 'one of: calculated, confirmed, reversed']
+  labour_total numeric(18,2) [not null, note: 'domain money_bdt']
+  overhead_total numeric(18,2) [not null, note: 'domain money_bdt']
+  fabric_kg_total numeric(18,3) [not null, note: 'domain qty']
+  labour_rate numeric(18,4) [not null, note: 'domain unit_cost']
+  overhead_rate numeric(18,4) [not null, note: 'domain unit_cost']
+  variance_to_stock numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  variance_to_cogs numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  journal_entry_id bigint
+  inputs jsonb [not null]
+  created_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (`period_id) WHERE ((status)::text <> 'reversed'::text`) [unique, name: 'costing_runs_one_active']
+  }
+
+  Note: 'Rules: CHECK (((fabric_kg_total)::numeric >= (0)::numeric))'
+}
+
+Table costing_lines {
+  id bigint [pk, increment]
+  costing_run_id bigint [not null]
+  variant_id bigint [not null]
+  qty_produced numeric(18,3) [not null, note: 'domain qty']
+  fabric_kg_per_unit numeric(18,3) [not null, note: 'domain qty']
+  material_cost numeric(18,4) [not null, note: 'domain unit_cost']
+  labour_cost numeric(18,4) [not null, note: 'domain unit_cost']
+  overhead_cost numeric(18,4) [not null, note: 'domain unit_cost']
+  outsourcing_cost numeric(18,4) [not null, default: 0, note: 'domain unit_cost']
+  standard_cost numeric(18,4) [not null, note: 'domain unit_cost']
+  actual_cost numeric(18,4) [not null, note: 'domain unit_cost']
+  qty_in_stock numeric(18,3) [not null, note: 'domain qty']
+  qty_sold numeric(18,3) [not null, note: 'domain qty']
+
+  indexes {
+    (costing_run_id, variant_id) [unique]
+  }
+}
+
+Table costing_rates {
+  period_id bigint [pk]
+  labour_rate numeric(18,4) [not null, note: 'domain unit_cost']
+  overhead_rate numeric(18,4) [not null, note: 'domain unit_cost']
+  source varchar(10) [not null, note: 'one of: costing, manual']
+  set_by bigint
+  set_at timestamptz [not null, default: `now()`]
+}
+
+// ===== Sales & van =====
+Table quotations {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  valid_until date
+  party_id bigint [not null]
+  status varchar(12) [not null, default: 'draft', note: 'one of: draft, sent, accepted, expired, cancelled']
+  total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  notes text
+  created_by bigint
+  updated_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table quotation_lines {
+  id bigint [pk, increment]
+  quotation_id bigint [not null]
+  line_no integer [not null]
+  variant_id bigint
+  set_id bigint
+  custom_spec jsonb
+  qty numeric(18,3) [not null, note: 'domain qty']
+  unit_price numeric(18,2) [not null, note: 'domain money_bdt']
+  line_discount numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  line_total numeric(18,2) [not null, note: 'domain money_bdt']
+
+  indexes {
+    (quotation_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK ((num_nonnulls(variant_id, set_id, custom_spec) = 1)) | CHECK (((qty)::numeric > (0)::numeric))'
+}
+
+Table sales_orders {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  quotation_id bigint
+  delivery_date date
+  status varchar(20) [not null, default: 'draft', note: 'one of: draft, confirmed, in_production, ready, invoiced, cancelled']
+  total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  advance_total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  salesman_id bigint
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table sales_order_lines {
+  id bigint [pk, increment]
+  sales_order_id bigint [not null]
+  line_no integer [not null]
+  variant_id bigint
+  set_id bigint
+  qty numeric(18,3) [not null, note: 'domain qty']
+  unit_price numeric(18,2) [not null, note: 'domain money_bdt']
+  line_discount numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  line_total numeric(18,2) [not null, note: 'domain money_bdt']
+  invoiced_qty numeric(18,3) [not null, default: 0, note: 'domain qty']
+
+  indexes {
+    (sales_order_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK ((num_nonnulls(variant_id, set_id) = 1)) | CHECK (((qty)::numeric > (0)::numeric))'
+}
+
+Table sales_invoices {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  channel varchar(10) [not null, note: 'one of: wholesale, retail, van']
+  van_trip_id bigint
+  sales_order_id bigint
+  stock_location_id bigint [not null]
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  version integer [not null, default: 1]
+  subtotal numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  invoice_discount_pct numeric(5,2) [not null, default: 0]
+  invoice_discount numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  round_off numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  grand_total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  paid_total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  due_date date
+  credit_override_by bigint
+  delivery_status varchar(15) [not null, default: 'not_delivered', note: 'one of: not_delivered, partly, delivered']
+  salesman_id bigint
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  cancelled_by bigint
+  cancelled_at timestamptz
+  cancel_reason text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (party_id, doc_date) [name: 'sales_invoices_party']
+    (salesman_id, doc_date) [name: 'sales_invoices_salesman']
+    (status, doc_date) [name: 'sales_invoices_status']
+  }
+
+  Note: 'Rules: CHECK ((((channel)::text <> \'van\'::text) OR (van_trip_id IS NOT NULL))) | CHECK ((((status)::text = \'draft\'::text) OR (doc_no IS NOT NULL))) | CHECK (((invoice_discount_pct >= (0)::numeric) AND (invoice_discount_pct <= (100)::numeric)))'
+}
+
+Table sales_invoice_lines {
+  id bigint [pk, increment]
+  sales_invoice_id bigint [not null]
+  line_no integer [not null]
+  variant_id bigint
+  set_id bigint
+  sales_order_line_id bigint
+  qty numeric(18,3) [not null, note: 'domain qty']
+  unit_price numeric(18,2) [not null, note: 'domain money_bdt']
+  price_overridden boolean [not null, default: false]
+  line_discount numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  discount_by bigint
+  line_total numeric(18,2) [not null, note: 'domain money_bdt']
+  unit_cost_at_sale numeric(18,4) [note: 'domain unit_cost']
+
+  indexes {
+    (sales_invoice_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK ((num_nonnulls(variant_id, set_id) = 1)) | CHECK ((((line_discount)::numeric = (0)::numeric) OR (discount_by IS NOT NULL))) | CHECK (((line_discount)::numeric >= (0)::numeric)) | CHECK (((qty)::numeric > (0)::numeric)) | CHECK (((unit_price)::numeric >= (0)::numeric))'
+}
+
+Table sales_invoice_line_units {
+  line_id bigint [not null]
+  unit_id bigint [not null]
+
+  indexes {
+    (line_id, unit_id) [pk]
+    (unit_id) [name: 'sales_invoice_line_units_unit']
+  }
+}
+
+Table document_versions {
+  id bigint [pk, increment]
+  document_type varchar(40) [not null]
+  document_id bigint [not null]
+  version integer [not null]
+  snapshot jsonb [not null]
+  approval_request_id bigint
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (document_type, document_id, version) [unique]
+  }
+}
+
+Table delivery_challans {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  sales_invoice_id bigint [not null]
+  delivered_to varchar(150)
+  vehicle_id bigint
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  notes text
+  created_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table delivery_challan_lines {
+  id bigint [pk, increment]
+  delivery_challan_id bigint [not null]
+  sales_invoice_line_id bigint [not null]
+  qty numeric(18,3) [not null, note: 'domain qty']
+
+  indexes {
+    (delivery_challan_id, sales_invoice_line_id) [unique]
+  }
+
+  Note: 'Rules: CHECK (((qty)::numeric > (0)::numeric))'
+}
+
+Table sales_returns {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  sales_invoice_id bigint [not null]
+  settlement varchar(12) [not null, default: 'credit', note: 'one of: credit, cash_refund']
+  refund_account_id bigint
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  reason text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: 'Rules: CHECK ((((settlement)::text <> \'cash_refund\'::text) OR (refund_account_id IS NOT NULL)))'
+}
+
+Table sales_return_lines {
+  id bigint [pk, increment]
+  sales_return_id bigint [not null]
+  line_no integer [not null]
+  sales_invoice_line_id bigint [not null]
+  qty numeric(18,3) [not null, note: 'domain qty']
+  unit_price numeric(18,2) [not null, note: 'domain money_bdt']
+  unit_cost numeric(18,4) [not null, note: 'domain unit_cost']
+  to_condition varchar(10) [not null, default: 'good', note: 'one of: good, damaged']
+
+  indexes {
+    (sales_return_id, line_no) [unique]
+  }
+
+  Note: 'Rules: CHECK (((qty)::numeric > (0)::numeric))'
+}
+
+Table sales_return_line_units {
+  line_id bigint [not null]
+  unit_id bigint [not null]
+
+  indexes {
+    (line_id, unit_id) [pk]
+  }
+}
+
+Table customer_receipts {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  doc_date date [not null]
+  party_id bigint [not null]
+  received_in_account_id bigint [not null]
+  method varchar(10) [not null, note: 'one of: cash, bank, bkash, nagad, cheque']
+  cheque_no varchar(30)
+  cheque_date date
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+  sales_order_id bigint
+  van_trip_id bigint
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  notes text
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (party_id, doc_date) [name: 'customer_receipts_party']
+  }
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric)) | CHECK ((((method)::text <> \'cheque\'::text) OR (cheque_no IS NOT NULL)))'
+}
+
+Table receipt_allocations {
+  id bigint [pk, increment]
+  customer_receipt_id bigint [not null]
+  sales_invoice_id bigint [not null]
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+
+  indexes {
+    (customer_receipt_id, sales_invoice_id) [unique]
+  }
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric))'
+}
+
+Table whatsapp_shares {
+  id bigint [pk, increment]
+  sales_invoice_id bigint [not null]
+  invoice_version integer [not null]
+  token_hash char(64) [not null, unique]
+  phone varchar(15)
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+  view_count integer [not null, default: 0]
+  last_viewed_at timestamptz
+  shared_by bigint [not null]
+  shared_at timestamptz [not null, default: `now()`]
+}
+
+Table vehicles {
+  id bigint [pk, increment]
+  code varchar(20) [not null, unique]
+  registration_no varchar(30) [not null, unique]
+  location_id bigint [not null, unique]
+  asset_id bigint
+  is_active boolean [not null, default: true]
+}
+
+Table van_trips {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  trip_date date [not null]
+  vehicle_id bigint [not null]
+  salesman_id bigint [not null]
+  driver_employee_id bigint
+  route varchar(255)
+  odometer_start integer
+  odometer_end integer
+  status varchar(10) [not null, default: 'open', note: 'one of: open, closed, cancelled']
+  expected_cash numeric(18,2) [note: 'domain money_bdt']
+  handed_over_cash numeric(18,2) [note: 'domain money_bdt']
+  cash_difference numeric(18,2) [default: `((handed_over_cash)::numeric - (expected_cash)::numeric)`, note: 'domain money_bdt']
+  missing_reason text
+  closed_by bigint
+  closed_at timestamptz
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (`vehicle_id) WHERE ((status)::text = 'open'::text`) [unique, name: 'van_trips_one_open']
+  }
+
+  Note: 'Rules: CHECK (((odometer_end IS NULL) OR (odometer_start IS NULL) OR (odometer_end >= odometer_start)))'
+}
+
+Table van_trip_movements {
+  id bigint [pk, increment]
+  van_trip_id bigint [not null]
+  direction varchar(6) [not null, note: 'one of: load, return']
+  unit_id bigint [not null]
+  scanned_by bigint
+  scanned_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (van_trip_id, direction, unit_id) [unique]
+  }
+}
+
+// ===== Payroll =====
+Table employees {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  code varchar(20) [not null, unique]
+  name_en varchar(120) [not null]
+  name_bn varchar(120)
+  section varchar(15) [not null, note: 'one of: cutting, sewing, packaging, store, office, sales, driver']
+  cost_type varchar(15) [not null, note: 'one of: production, admin, selling']
+  join_date date [not null]
+  phone_encrypted text
+  nid_encrypted text
+  payment_method varchar(10) [not null, default: 'cash', note: 'one of: cash, bank, bkash, nagad']
+  user_id bigint [unique]
+  is_active boolean [not null, default: true]
+  lock_version integer [not null, default: 0]
+  created_by bigint
+  updated_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table salary_history {
+  id bigint [pk, increment]
+  employee_id bigint [not null]
+  monthly_salary numeric(18,2) [not null, note: 'domain money_bdt']
+  effective_from date [not null]
+  reason varchar(255)
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (employee_id, effective_from) [unique]
+  }
+
+  Note: 'Rules: CHECK (((monthly_salary)::numeric > (0)::numeric))'
+}
+
+Table festival_bonuses {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  festival_name varchar(60) [not null]
+  period_id bigint [not null]
+  basis varchar(8) [not null, note: 'one of: percent, fixed']
+  value numeric(12,2) [not null]
+  min_service_months smallint [not null, default: 0]
+  status varchar(10) [not null, default: 'draft', note: 'one of: draft, final']
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: 'Rules: CHECK ((value > (0)::numeric))'
+}
+
+Table festival_bonus_lines {
+  festival_bonus_id bigint [not null]
+  employee_id bigint [not null]
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+
+  indexes {
+    (festival_bonus_id, employee_id) [pk]
+  }
+
+  Note: 'Rules: CHECK (((amount)::numeric >= (0)::numeric))'
+}
+
+Table advances {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  employee_id bigint [not null]
+  doc_date date [not null]
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+  paid_from_account_id bigint [not null]
+  instalments smallint [not null, default: 1]
+  first_period_id bigint [not null]
+  is_opening boolean [not null, default: false]
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  notes text
+  created_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric)) | CHECK (((instalments >= 1) AND (instalments <= 24)))'
+}
+
+Table advance_instalments {
+  id bigint [pk, increment]
+  advance_id bigint [not null]
+  period_id bigint [not null]
+  amount_due numeric(18,2) [not null, note: 'domain money_bdt']
+  amount_recovered numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  payroll_line_id bigint
+
+  indexes {
+    (advance_id, period_id) [unique]
+  }
+
+  Note: 'Rules: CHECK (((amount_due)::numeric > (0)::numeric))'
+}
+
+Table payroll_runs {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  period_id bigint [not null]
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  gross_total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  net_total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  calculated_at timestamptz
+  created_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (`period_id) WHERE ((status)::text <> 'cancelled'::text`) [unique, name: 'payroll_runs_one_per_period']
+  }
+}
+
+Table payroll_lines {
+  id bigint [pk, increment]
+  payroll_run_id bigint [not null]
+  employee_id bigint [not null]
+  cost_type varchar(15) [not null, note: 'one of: production, admin, selling']
+  monthly_salary numeric(18,2) [not null, note: 'domain money_bdt']
+  overtime_amount numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  bonus_amount numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  advance_recovery numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  net_pay numeric(18,2) [not null, note: 'domain money_bdt']
+  paid_amount numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  notes varchar(255)
+
+  indexes {
+    (payroll_run_id, employee_id) [unique]
+  }
+
+  Note: 'Rules: CHECK (((advance_recovery)::numeric >= (0)::numeric)) | CHECK (((bonus_amount)::numeric >= (0)::numeric)) | CHECK (((net_pay)::numeric = ((((monthly_salary)::numeric + (overtime_amount)::numeric) + (bonus_amount)::numeric) - (advance_recovery)::numeric))) | CHECK (((net_pay)::numeric >= (0)::numeric)) | CHECK (((overtime_amount)::numeric >= (0)::numeric))'
+}
+
+Table salary_payments {
+  id bigint [pk, increment]
+  payroll_line_id bigint [not null]
+  paid_on date [not null]
+  paid_from_account_id bigint [not null]
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+  journal_entry_id bigint
+  created_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: 'Rules: CHECK (((amount)::numeric > (0)::numeric))'
+}
+
+// ===== Assets & transfer =====
+Table asset_classes {
+  id bigint [pk, increment]
+  code varchar(20) [not null, unique]
+  name_en varchar(60) [not null]
+  name_bn varchar(60)
+  default_method varchar(18) [not null, note: 'one of: straight_line, reducing_balance']
+  default_rate numeric(9,4) [not null, note: 'domain rate']
+  default_life_months smallint
+  cost_account_id bigint [not null]
+  accum_dep_account_id bigint [not null]
+  dep_expense_account_id bigint [not null]
+  is_factory_overhead boolean [not null, default: false]
+
+  Note: 'Rules: CHECK ((((default_rate)::numeric > (0)::numeric) AND ((default_rate)::numeric <= (1)::numeric)))'
+}
+
+Table assets {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  code varchar(20) [not null, unique]
+  name_en varchar(120) [not null]
+  name_bn varchar(120)
+  asset_class_id bigint [not null]
+  location_note varchar(120)
+  purchase_date date [not null]
+  cost numeric(18,2) [not null, note: 'domain money_bdt']
+  salvage_value numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  method varchar(18) [not null, note: 'one of: straight_line, reducing_balance']
+  rate numeric(9,4) [not null, note: 'domain rate']
+  life_months smallint
+  opening_accum_dep numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  status varchar(10) [not null, default: 'active', note: 'one of: active, disposed']
+  purchase_bill_id bigint
+  created_by bigint
+  updated_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: 'Rules: CHECK (((salvage_value)::numeric < (cost)::numeric)) | CHECK ((((method)::text <> \'straight_line\'::text) OR (life_months IS NOT NULL))) | CHECK (((cost)::numeric > (0)::numeric)) | CHECK ((((rate)::numeric > (0)::numeric) AND ((rate)::numeric <= (1)::numeric))) | CHECK (((salvage_value)::numeric >= (0)::numeric))'
+}
+
+Table depreciation_runs {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  period_id bigint [not null]
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  total numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  created_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (`period_id) WHERE ((status)::text <> 'cancelled'::text`) [unique, name: 'depreciation_runs_one_per_period']
+  }
+}
+
+Table depreciation_lines {
+  depreciation_run_id bigint [not null]
+  asset_id bigint [not null]
+  opening_book_value numeric(18,2) [not null, note: 'domain money_bdt']
+  amount numeric(18,2) [not null, note: 'domain money_bdt']
+
+  indexes {
+    (depreciation_run_id, asset_id) [pk]
+  }
+
+  Note: 'Rules: CHECK (((amount)::numeric >= (0)::numeric))'
+}
+
+Table asset_disposals {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  doc_no varchar(20) [unique]
+  asset_id bigint [not null, unique]
+  disposal_date date [not null]
+  sale_amount numeric(18,2) [not null, default: 0, note: 'domain money_bdt']
+  received_in_account_id bigint
+  book_value numeric(18,2) [not null, note: 'domain money_bdt']
+  gain_loss numeric(18,2) [default: `((sale_amount)::numeric - (book_value)::numeric)`, note: 'domain money_bdt']
+  status varchar(20) [not null, default: 'draft', note: 'domain doc_status; one of: draft, pending_approval, confirmed, edit_requested, cancelled']
+  created_by bigint
+  confirmed_by bigint
+  confirmed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table import_jobs {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  import_type varchar(40) [not null]
+  file_path varchar(255) [not null]
+  original_name varchar(255) [not null]
+  status varchar(12) [not null, default: 'uploaded', note: 'one of: uploaded, validating, validated, committing, committed, failed, cancelled']
+  rows_total integer [not null, default: 0]
+  rows_new integer [not null, default: 0]
+  rows_updated integer [not null, default: 0]
+  rows_error integer [not null, default: 0]
+  error_file_path varchar(255)
+  created_by bigint [not null]
+  created_at timestamptz [not null, default: `now()`]
+  finished_at timestamptz
+}
+
+Table import_errors {
+  id bigint [pk, increment]
+  import_job_id bigint [not null]
+  row_no integer [not null]
+  column_name varchar(60)
+  message varchar(500) [not null]
+
+  indexes {
+    (import_job_id, row_no) [name: 'import_errors_job']
+  }
+}
+
+Table export_jobs {
+  id bigint [pk, increment]
+  public_id uuid [not null, unique, default: `gen_random_uuid()`]
+  list_key varchar(60) [not null]
+  filters jsonb [not null, default: '{}']
+  format varchar(4) [not null, note: 'one of: xlsx, csv']
+  status varchar(10) [not null, default: 'queued', note: 'one of: queued, running, ready, failed, expired']
+  row_count integer
+  file_path varchar(255)
+  expires_at timestamptz
+  created_by bigint [not null]
+  created_at timestamptz [not null, default: `now()`]
+}
+
+// ===== Relationships =====
+Ref: accounts.parent_id > accounts.id
+Ref: advance_instalments.advance_id > advances.id
+Ref: advance_instalments.period_id > periods.id
+Ref: advance_instalments.payroll_line_id > payroll_lines.id
+Ref: advances.confirmed_by > users.id
+Ref: advances.created_by > users.id
+Ref: advances.employee_id > employees.id
+Ref: advances.first_period_id > periods.id
+Ref: advances.paid_from_account_id > accounts.id
+Ref: approval_requests.decided_by > users.id
+Ref: approval_requests.requested_by > users.id
+Ref: asset_classes.accum_dep_account_id > accounts.id
+Ref: asset_classes.cost_account_id > accounts.id
+Ref: asset_classes.dep_expense_account_id > accounts.id
+Ref: asset_disposals.asset_id > assets.id
+Ref: asset_disposals.confirmed_by > users.id
+Ref: asset_disposals.created_by > users.id
+Ref: asset_disposals.received_in_account_id > accounts.id
+Ref: assets.asset_class_id > asset_classes.id
+Ref: assets.created_by > users.id
+Ref: assets.purchase_bill_id > purchase_bills.id
+Ref: assets.updated_by > users.id
+Ref: attachments.created_by > users.id
+Ref: attribute_values.attribute_id > attributes.id
+Ref: audit_logs.user_id > users.id
+Ref: bank_reconciliation_lines.bank_reconciliation_id > bank_reconciliations.id
+Ref: bank_reconciliation_lines.journal_line_id > journal_lines.id
+Ref: bank_reconciliations.account_id > accounts.id
+Ref: bank_reconciliations.created_by > users.id
+Ref: bom_lines.bom_id > boms.id
+Ref: bom_lines.item_id > items.id
+Ref: boms.created_by > users.id
+Ref: boms.variant_id > variants.id
+Ref: contra_settlements.created_by > users.id
+Ref: contra_settlements.party_id > parties.id
+Ref: contra_settlements.updated_by > users.id
+Ref: costing_lines.costing_run_id > costing_runs.id
+Ref: costing_lines.variant_id > variants.id
+Ref: costing_rates.period_id > periods.id
+Ref: costing_rates.set_by > users.id
+Ref: costing_runs.confirmed_by > users.id
+Ref: costing_runs.created_by > users.id
+Ref: costing_runs.journal_entry_id > journal_entries.id
+Ref: costing_runs.period_id > periods.id
+Ref: custom_size_rates.fabric_value_id > attribute_values.id
+Ref: custom_size_rates.product_id > products.id
+Ref: custom_size_specs.fabric_value_id > attribute_values.id
+Ref: custom_size_specs.product_id > products.id
+Ref: custom_size_specs.sales_order_line_id > sales_order_lines.id
+Ref: custom_size_specs.variant_id > variants.id
+Ref: customer_receipts.confirmed_by > users.id
+Ref: customer_receipts.created_by > users.id
+Ref: customer_receipts.party_id > parties.id
+Ref: customer_receipts.received_in_account_id > accounts.id
+Ref: customer_receipts.sales_order_id > sales_orders.id
+Ref: customer_receipts.updated_by > users.id
+Ref: customer_receipts.van_trip_id > van_trips.id
+Ref: delivery_challan_lines.delivery_challan_id > delivery_challans.id
+Ref: delivery_challan_lines.sales_invoice_line_id > sales_invoice_lines.id
+Ref: delivery_challans.confirmed_by > users.id
+Ref: delivery_challans.created_by > users.id
+Ref: delivery_challans.sales_invoice_id > sales_invoices.id
+Ref: delivery_challans.vehicle_id > vehicles.id
+Ref: depreciation_lines.asset_id > assets.id
+Ref: depreciation_lines.depreciation_run_id > depreciation_runs.id
+Ref: depreciation_runs.confirmed_by > users.id
+Ref: depreciation_runs.created_by > users.id
+Ref: depreciation_runs.period_id > periods.id
+Ref: document_versions.approval_request_id > approval_requests.id
+Ref: document_versions.created_by > users.id
+Ref: employees.created_by > users.id
+Ref: employees.updated_by > users.id
+Ref: employees.user_id > users.id
+Ref: expense_categories.account_id > accounts.id
+Ref: expenses.asset_id > assets.id
+Ref: expenses.confirmed_by > users.id
+Ref: expenses.created_by > users.id
+Ref: expenses.expense_category_id > expense_categories.id
+Ref: expenses.paid_from_account_id > accounts.id
+Ref: expenses.party_id > parties.id
+Ref: expenses.recurring_expense_id > recurring_expenses.id
+Ref: expenses.updated_by > users.id
+Ref: expenses.van_trip_id > van_trips.id
+Ref: expenses.vehicle_id > vehicles.id
+Ref: export_jobs.created_by > users.id
+Ref: festival_bonus_lines.employee_id > employees.id
+Ref: festival_bonus_lines.festival_bonus_id > festival_bonuses.id
+Ref: festival_bonuses.created_by > users.id
+Ref: festival_bonuses.period_id > periods.id
+Ref: grn_charges.grn_id > grns.id
+Ref: grn_charges.paid_from_account_id > accounts.id
+Ref: grn_charges.paid_to_party_id > parties.id
+Ref: grn_lines.grn_id > grns.id
+Ref: grn_lines.item_id > items.id
+Ref: grn_lines.purchase_order_line_id > purchase_order_lines.id
+Ref: grns.confirmed_by > users.id
+Ref: grns.created_by > users.id
+Ref: grns.location_id > locations.id
+Ref: grns.party_id > parties.id
+Ref: grns.purchase_order_id > purchase_orders.id
+Ref: grns.updated_by > users.id
+Ref: import_errors.import_job_id > import_jobs.id
+Ref: import_jobs.created_by > users.id
+Ref: item_categories.parent_id > item_categories.id
+Ref: items.category_id > item_categories.id
+Ref: items.created_by > users.id
+Ref: items.updated_by > users.id
+Ref: journal_entries.period_id > periods.id
+Ref: journal_entries.posted_by > users.id
+Ref: journal_entries.reverses_entry_id > journal_entries.id
+Ref: journal_lines.account_id > accounts.id
+Ref: journal_lines.employee_id > employees.id
+Ref: journal_lines.journal_entry_id > journal_entries.id
+Ref: journal_lines.party_id > parties.id
+Ref: locations.party_id > parties.id
+Ref: login_attempts.user_id > users.id
+Ref: material_issue_lines.item_id > items.id
+Ref: material_issue_lines.material_issue_id > material_issues.id
+Ref: material_issues.confirmed_by > users.id
+Ref: material_issues.created_by > users.id
+Ref: material_issues.from_location_id > locations.id
+Ref: material_issues.sales_order_id > sales_orders.id
+Ref: material_issues.to_location_id > locations.id
+Ref: material_issues.updated_by > users.id
+Ref: model_has_permissions.permission_id > permissions.id
+Ref: model_has_roles.role_id > roles.id
+Ref: number_series.fiscal_year_id > fiscal_years.id
+Ref: outsource_receive_lines.outsource_receive_id > outsource_receives.id
+Ref: outsource_receive_lines.variant_id > variants.id
+Ref: outsource_receives.confirmed_by > users.id
+Ref: outsource_receives.created_by > users.id
+Ref: outsource_receives.party_id > parties.id
+Ref: outsource_receives.provider_location_id > locations.id
+Ref: outsource_receives.to_location_id > locations.id
+Ref: outsource_send_lines.item_id > items.id
+Ref: outsource_send_lines.outsource_send_id > outsource_sends.id
+Ref: outsource_sends.confirmed_by > users.id
+Ref: outsource_sends.created_by > users.id
+Ref: outsource_sends.from_location_id > locations.id
+Ref: outsource_sends.party_id > parties.id
+Ref: outsource_sends.provider_location_id > locations.id
+Ref: parties.created_by > users.id
+Ref: parties.updated_by > users.id
+Ref: party_balances.party_id > parties.id
+Ref: party_opening_balances.created_by > users.id
+Ref: party_opening_balances.journal_entry_id > journal_entries.id
+Ref: party_opening_balances.party_id > parties.id
+Ref: payment_allocations.purchase_bill_id > purchase_bills.id
+Ref: payment_allocations.supplier_payment_id > supplier_payments.id
+Ref: payroll_lines.employee_id > employees.id
+Ref: payroll_lines.payroll_run_id > payroll_runs.id
+Ref: payroll_runs.confirmed_by > users.id
+Ref: payroll_runs.created_by > users.id
+Ref: payroll_runs.period_id > periods.id
+Ref: periods.closed_by > users.id
+Ref: periods.fiscal_year_id > fiscal_years.id
+Ref: permission_scopes.permission_id > permissions.id
+Ref: permission_scopes.user_id > users.id
+Ref: prices.created_by > users.id
+Ref: prices.set_id > product_sets.id
+Ref: prices.variant_id > variants.id
+Ref: product_images.product_id > products.id
+Ref: product_set_components.set_id > product_sets.id
+Ref: product_set_components.variant_id > variants.id
+Ref: product_sets.created_by > users.id
+Ref: production_entries.confirmed_by > users.id
+Ref: production_entries.created_by > users.id
+Ref: production_entries.to_location_id > locations.id
+Ref: production_entries.updated_by > users.id
+Ref: production_entries.wip_location_id > locations.id
+Ref: production_entry_lines.bom_id > boms.id
+Ref: production_entry_lines.production_entry_id > production_entries.id
+Ref: production_entry_lines.variant_id > variants.id
+Ref: production_entry_lines.sales_order_line_id > sales_order_lines.id
+Ref: products.category_id > item_categories.id
+Ref: products.created_by > users.id
+Ref: products.updated_by > users.id
+Ref: provider_rates.created_by > users.id
+Ref: provider_rates.party_id > parties.id
+Ref: provider_rates.variant_id > variants.id
+Ref: purchase_bill_charges.paid_from_account_id > accounts.id
+Ref: purchase_bill_charges.paid_to_party_id > parties.id
+Ref: purchase_bill_charges.purchase_bill_id > purchase_bills.id
+Ref: purchase_bill_grns.grn_id > grns.id
+Ref: purchase_bill_grns.purchase_bill_id > purchase_bills.id
+Ref: purchase_bill_lines.expense_account_id > accounts.id
+Ref: purchase_bill_lines.grn_line_id > grn_lines.id
+Ref: purchase_bill_lines.item_id > items.id
+Ref: purchase_bill_lines.purchase_bill_id > purchase_bills.id
+Ref: purchase_bills.cancelled_by > users.id
+Ref: purchase_bills.confirmed_by > users.id
+Ref: purchase_bills.created_by > users.id
+Ref: purchase_bills.location_id > locations.id
+Ref: purchase_bills.party_id > parties.id
+Ref: purchase_bills.updated_by > users.id
+Ref: purchase_order_lines.item_id > items.id
+Ref: purchase_order_lines.purchase_order_id > purchase_orders.id
+Ref: purchase_orders.created_by > users.id
+Ref: purchase_orders.party_id > parties.id
+Ref: purchase_orders.updated_by > users.id
+Ref: purchase_return_lines.item_id > items.id
+Ref: purchase_return_lines.purchase_bill_line_id > purchase_bill_lines.id
+Ref: purchase_return_lines.purchase_return_id > purchase_returns.id
+Ref: purchase_returns.confirmed_by > users.id
+Ref: purchase_returns.created_by > users.id
+Ref: purchase_returns.location_id > locations.id
+Ref: purchase_returns.party_id > parties.id
+Ref: purchase_returns.purchase_bill_id > purchase_bills.id
+Ref: purchase_returns.updated_by > users.id
+Ref: quotation_lines.quotation_id > quotations.id
+Ref: quotation_lines.set_id > product_sets.id
+Ref: quotation_lines.variant_id > variants.id
+Ref: quotations.created_by > users.id
+Ref: quotations.party_id > parties.id
+Ref: quotations.updated_by > users.id
+Ref: receipt_allocations.customer_receipt_id > customer_receipts.id
+Ref: receipt_allocations.sales_invoice_id > sales_invoices.id
+Ref: recurring_expenses.created_by > users.id
+Ref: recurring_expenses.expense_category_id > expense_categories.id
+Ref: recurring_expenses.last_generated_period_id > periods.id
+Ref: recurring_expenses.party_id > parties.id
+Ref: role_default_scopes.permission_id > permissions.id
+Ref: role_default_scopes.role_id > roles.id
+Ref: role_has_permissions.permission_id > permissions.id
+Ref: role_has_permissions.role_id > roles.id
+Ref: role_ip_allowlist.role_id > roles.id
+Ref: salary_history.created_by > users.id
+Ref: salary_history.employee_id > employees.id
+Ref: salary_payments.created_by > users.id
+Ref: salary_payments.journal_entry_id > journal_entries.id
+Ref: salary_payments.paid_from_account_id > accounts.id
+Ref: salary_payments.payroll_line_id > payroll_lines.id
+Ref: sales_invoice_line_units.line_id > sales_invoice_lines.id
+Ref: sales_invoice_line_units.unit_id > units.id
+Ref: sales_invoice_lines.discount_by > users.id
+Ref: sales_invoice_lines.sales_invoice_id > sales_invoices.id
+Ref: sales_invoice_lines.sales_order_line_id > sales_order_lines.id
+Ref: sales_invoice_lines.set_id > product_sets.id
+Ref: sales_invoice_lines.variant_id > variants.id
+Ref: sales_invoices.cancelled_by > users.id
+Ref: sales_invoices.confirmed_by > users.id
+Ref: sales_invoices.created_by > users.id
+Ref: sales_invoices.credit_override_by > users.id
+Ref: sales_invoices.party_id > parties.id
+Ref: sales_invoices.sales_order_id > sales_orders.id
+Ref: sales_invoices.salesman_id > users.id
+Ref: sales_invoices.stock_location_id > locations.id
+Ref: sales_invoices.updated_by > users.id
+Ref: sales_invoices.van_trip_id > van_trips.id
+Ref: sales_order_lines.sales_order_id > sales_orders.id
+Ref: sales_order_lines.set_id > product_sets.id
+Ref: sales_order_lines.variant_id > variants.id
+Ref: sales_orders.created_by > users.id
+Ref: sales_orders.party_id > parties.id
+Ref: sales_orders.quotation_id > quotations.id
+Ref: sales_orders.salesman_id > users.id
+Ref: sales_orders.updated_by > users.id
+Ref: sales_return_line_units.line_id > sales_return_lines.id
+Ref: sales_return_line_units.unit_id > units.id
+Ref: sales_return_lines.sales_invoice_line_id > sales_invoice_lines.id
+Ref: sales_return_lines.sales_return_id > sales_returns.id
+Ref: sales_returns.confirmed_by > users.id
+Ref: sales_returns.created_by > users.id
+Ref: sales_returns.party_id > parties.id
+Ref: sales_returns.refund_account_id > accounts.id
+Ref: sales_returns.sales_invoice_id > sales_invoices.id
+Ref: sales_returns.updated_by > users.id
+Ref: settings.updated_by > users.id
+Ref: stock_adjustment_line_units.line_id > stock_adjustment_lines.id
+Ref: stock_adjustment_line_units.unit_id > units.id
+Ref: stock_adjustment_lines.item_id > items.id
+Ref: stock_adjustment_lines.stock_adjustment_id > stock_adjustments.id
+Ref: stock_adjustments.confirmed_by > users.id
+Ref: stock_adjustments.created_by > users.id
+Ref: stock_adjustments.location_id > locations.id
+Ref: stock_adjustments.updated_by > users.id
+Ref: stock_balances.item_id > items.id
+Ref: stock_balances.location_id > locations.id
+Ref: stock_count_lines.item_id > items.id
+Ref: stock_count_lines.stock_count_id > stock_counts.id
+Ref: stock_count_scans.scanned_by > users.id
+Ref: stock_count_scans.stock_count_id > stock_counts.id
+Ref: stock_count_scans.unit_id > units.id
+Ref: stock_counts.created_by > users.id
+Ref: stock_counts.location_id > locations.id
+Ref: stock_counts.stock_adjustment_id > stock_adjustments.id
+Ref: stock_movements.created_by > users.id
+Ref: stock_movements.item_id > items.id
+Ref: stock_movements.location_id > locations.id
+Ref: stock_movements.reverses_movement_id > stock_movements.id
+Ref: supplier_payments.confirmed_by > users.id
+Ref: supplier_payments.created_by > users.id
+Ref: supplier_payments.paid_from_account_id > accounts.id
+Ref: supplier_payments.party_id > parties.id
+Ref: supplier_payments.updated_by > users.id
+Ref: unit_events.unit_id > units.id
+Ref: unit_events.user_id > users.id
+Ref: unit_serial_counters.variant_id > variants.id
+Ref: units.location_id > locations.id
+Ref: units.sold_invoice_line_id > sales_invoice_lines.id
+Ref: units.variant_id > variants.id
+Ref: user_permission_denials.denied_by > users.id
+Ref: user_permission_denials.permission_id > permissions.id
+Ref: user_permission_denials.user_id > users.id
+Ref: users.created_by > users.id
+Ref: users.updated_by > users.id
+Ref: van_trip_movements.scanned_by > users.id
+Ref: van_trip_movements.unit_id > units.id
+Ref: van_trip_movements.van_trip_id > van_trips.id
+Ref: van_trips.closed_by > users.id
+Ref: van_trips.created_by > users.id
+Ref: van_trips.driver_employee_id > employees.id
+Ref: van_trips.salesman_id > users.id
+Ref: van_trips.vehicle_id > vehicles.id
+Ref: variant_attribute_values.attribute_value_id > attribute_values.id
+Ref: variant_attribute_values.variant_id > variants.id
+Ref: variants.created_by > users.id
+Ref: variants.item_id > items.id
+Ref: variants.product_id > products.id
+Ref: vehicles.asset_id > assets.id
+Ref: vehicles.location_id > locations.id
+Ref: voucher_lines.account_id > accounts.id
+Ref: voucher_lines.voucher_id > vouchers.id
+Ref: vouchers.confirmed_by > users.id
+Ref: vouchers.created_by > users.id
+Ref: vouchers.updated_by > users.id
+Ref: wastage_entries.confirmed_by > users.id
+Ref: wastage_entries.created_by > users.id
+Ref: wastage_entries.item_id > items.id
+Ref: wastage_entries.location_id > locations.id
+Ref: whatsapp_shares.sales_invoice_id > sales_invoices.id
+Ref: whatsapp_shares.shared_by > users.id
+
+TableGroup access {
+  users
+  roles
+  permissions
+  model_has_roles
+  model_has_permissions
+  role_has_permissions
+  permission_scopes
+  role_default_scopes
+  user_permission_denials
+  role_ip_allowlist
+  login_attempts
+}
+
+TableGroup core_audit {
+  companies
+  settings
+  fiscal_years
+  periods
+  number_series
+  attachments
+  notifications
+  print_templates
+  audit_logs
+  approval_requests
+}
+
+TableGroup parties_accounting {
+  parties
+  party_balances
+  party_opening_balances
+  contra_settlements
+  accounts
+  journal_entries
+  journal_lines
+  vouchers
+  voucher_lines
+  bank_reconciliations
+  bank_reconciliation_lines
+  expense_categories
+  expenses
+  recurring_expenses
+}
+
+TableGroup catalog {
+  item_categories
+  items
+  products
+  product_images
+  attributes
+  attribute_values
+  variants
+  variant_attribute_values
+  product_sets
+  product_set_components
+  boms
+  bom_lines
+  prices
+  custom_size_rates
+  custom_size_specs
+}
+
+TableGroup inventory_units {
+  locations
+  stock_movements
+  stock_balances
+  units
+  unit_serial_counters
+  unit_events
+  stock_adjustments
+  stock_adjustment_lines
+  stock_adjustment_line_units
+  stock_counts
+  stock_count_lines
+  stock_count_scans
+}
+
+TableGroup purchase {
+  purchase_orders
+  purchase_order_lines
+  grns
+  grn_lines
+  grn_charges
+  purchase_bills
+  purchase_bill_grns
+  purchase_bill_lines
+  purchase_bill_charges
+  purchase_returns
+  purchase_return_lines
+  supplier_payments
+  payment_allocations
+}
+
+TableGroup production_outsourcing {
+  material_issues
+  material_issue_lines
+  production_entries
+  production_entry_lines
+  wastage_entries
+  provider_rates
+  outsource_sends
+  outsource_send_lines
+  outsource_receives
+  outsource_receive_lines
+  costing_runs
+  costing_lines
+  costing_rates
+}
+
+TableGroup sales_van {
+  quotations
+  quotation_lines
+  sales_orders
+  sales_order_lines
+  sales_invoices
+  sales_invoice_lines
+  sales_invoice_line_units
+  document_versions
+  delivery_challans
+  delivery_challan_lines
+  sales_returns
+  sales_return_lines
+  sales_return_line_units
+  customer_receipts
+  receipt_allocations
+  whatsapp_shares
+  vehicles
+  van_trips
+  van_trip_movements
+}
+
+TableGroup payroll {
+  employees
+  salary_history
+  festival_bonuses
+  festival_bonus_lines
+  advances
+  advance_instalments
+  payroll_runs
+  payroll_lines
+  salary_payments
+}
+
+TableGroup assets_transfer {
+  asset_classes
+  assets
+  depreciation_runs
+  depreciation_lines
+  asset_disposals
+  import_jobs
+  import_errors
+  export_jobs
+}

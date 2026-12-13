@@ -1,0 +1,2415 @@
+openapi: 3.1.0
+info:
+  title: FCM API — Phase 1 (milestone 1a)
+  version: 1.0.0-draft
+  summary: Factory accounting & management system API used by the Next.js app.
+  description: |
+    Phase 1 covers access control, audit log, parties with opening balances, chart of accounts,
+    catalog and prices, unit barcodes, inventory, purchasing, sales, receipts and payments,
+    approvals, WhatsApp sharing and Excel import/export. Production, payroll, assets and
+    costing endpoints arrive in later specs (milestones 1b and 1c).
+
+    **Conventions** (System Design section 8)
+    - Base path `/api/v1`; JSON only; resources addressed by `public_id` (UUID).
+    - Authentication: Laravel Sanctum SPA cookie session. Call `GET /sanctum/csrf-cookie` first and send
+      the `X-XSRF-TOKEN` header on every write.
+    - Money is a string with 2 decimals (`"2200.00"`); quantities a string with up to 3 decimals.
+    - Writes to existing records send `lock_version`; a stale value returns `409`.
+    - Confirm, receipt and payment endpoints accept `Idempotency-Key`.
+    - Errors follow RFC 7807 (`application/problem+json`) with a stable `code`.
+    - `Accept-Language: bn | en` selects the language of messages.
+    - Fields marked `x-requires-permission: cost.view` are left out for users without that permission.
+  contact:
+    name: Inovetica IT
+    email: inoveticait@gmail.com
+servers:
+  - url: https://api.example.com/api/v1
+    description: Production (domain to be confirmed)
+  - url: http://localhost:8000/api/v1
+    description: Local development
+security:
+  - sanctumSession: []
+tags:
+  - name: Auth
+  - name: Users & roles
+  - name: Parties
+  - name: Accounts
+  - name: Catalog
+  - name: Units
+  - name: Inventory
+  - name: Purchase
+  - name: Sales
+  - name: Approvals
+  - name: Audit
+  - name: Transfer
+  - name: Dashboards
+  - name: Public
+
+paths:
+  # ------------------------------------------------------------------ Auth
+  /login:
+    post:
+      tags: [Auth]
+      summary: Sign in with username or phone and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login, password]
+              properties:
+                login: { type: string, description: Username or phone }
+                password: { type: string, format: password }
+                remember: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Signed in. If `two_factor` is true, call `/two-factor-challenge` next.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  two_factor: { type: boolean }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '423': { $ref: '#/components/responses/Locked' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /two-factor-challenge:
+    post:
+      tags: [Auth]
+      summary: Complete sign-in with a TOTP or recovery code
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code: { type: string, pattern: '^[0-9]{6}$' }
+                recovery_code: { type: string }
+      responses:
+        '204': { description: Signed in }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /logout:
+    post:
+      tags: [Auth]
+      summary: Sign out and end the session
+      responses:
+        '204': { description: Signed out }
+  /me:
+    get:
+      tags: [Auth]
+      summary: Current user with roles, permissions and preferences
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    patch:
+      tags: [Auth]
+      summary: Update own language and digit preference
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                locale: { $ref: '#/components/schemas/Locale' }
+                bangla_digits: { type: boolean }
+      responses:
+        '200': { description: Updated }
+  /me/password:
+    put:
+      tags: [Auth]
+      summary: Change own password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, password]
+              properties:
+                current_password: { type: string, format: password }
+                password: { type: string, format: password, minLength: 10 }
+      responses:
+        '204': { description: Changed; other sessions ended }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  # ------------------------------------------------------------------ Users & roles
+  /users:
+    get:
+      tags: [Users & roles]
+      summary: List users
+      x-permission: access.user.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - { name: 'filter[role]', in: query, schema: { type: string } }
+        - { name: 'filter[is_active]', in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageEnvelope'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/User' } }
+    post:
+      tags: [Users & roles]
+      summary: Create a user with a one-time password
+      x-permission: access.user.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserInput' }
+      responses:
+        '201':
+          description: Created. `temporary_password` is shown once.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/User' }
+                  temporary_password: { type: string }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /users/{id}:
+    parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+    get:
+      tags: [Users & roles]
+      summary: Get a user
+      x-permission: access.user.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/User' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Users & roles]
+      summary: Update roles, direct permissions, scopes or active flag
+      x-permission: access.user.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/UserInput'
+                - $ref: '#/components/schemas/LockVersion'
+      responses:
+        '200': { description: Updated }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /users/{id}/restrictions:
+    parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+    get:
+      tags: [Users & roles]
+      summary: Permissions switched off for this user
+      x-permission: access.permission.restrict
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/PermissionDenial' }
+    put:
+      tags: [Users & roles]
+      summary: Replace the list of permissions switched off for this user
+      description: >-
+        System Admin only. Works on any user, including Owner, except another System
+        Admin (SYSTEM_ADMIN_UNRESTRICTED). Takes effect on the user's next request;
+        their cached permissions are cleared.
+      x-permission: access.permission.restrict
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [denied]
+              properties:
+                denied:
+                  type: array
+                  items:
+                    type: object
+                    required: [permission]
+                    properties:
+                      permission: { type: string }
+                      reason: { type: string, maxLength: 255 }
+      responses:
+        '200': { description: Updated }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /users/{id}/reset-password:
+    post:
+      tags: [Users & roles]
+      summary: Issue a new one-time password and end the user's sessions
+      x-permission: access.user.reset_password
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      responses:
+        '200':
+          description: New temporary password, shown once
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  temporary_password: { type: string }
+  /users/{id}/sessions:
+    get:
+      tags: [Users & roles]
+      summary: Active sessions of a user
+      x-permission: access.session.manage
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        ip: { type: string }
+                        user_agent: { type: string }
+                        last_activity_at: { type: string, format: date-time }
+    delete:
+      tags: [Users & roles]
+      summary: End all sessions of a user
+      x-permission: access.session.manage
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      responses:
+        '204': { description: Ended }
+  /roles:
+    get:
+      tags: [Users & roles]
+      summary: Roles with their permissions
+      x-permission: access.role.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Role' } }
+  /roles/{id}:
+    patch:
+      tags: [Users & roles]
+      summary: Change the permissions of a role
+      description: >-
+        System Admin only. Any role can be changed, Owner included, except system_admin,
+        which always keeps every permission (SYSTEM_ADMIN_UNRESTRICTED).
+      x-permission: access.role.update
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                permissions: { type: array, items: { type: string } }
+      responses:
+        '200': { description: Updated }
+  /permissions:
+    get:
+      tags: [Users & roles]
+      summary: All permission names grouped by module
+      x-permission: access.role.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string, example: sales.discount.apply }
+                        module: { type: string }
+                        description: { type: string }
+
+  # ------------------------------------------------------------------ Parties
+  /parties:
+    get:
+      tags: [Parties]
+      summary: List parties with balances
+      description: Salesmen with `party.customer.view:own` see only their own customers.
+      x-permission: party.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Sort'
+        - { name: 'filter[type]', in: query, schema: { type: string, enum: [customer, supplier, both] } }
+        - { name: 'filter[category]', in: query, schema: { type: string, enum: [wholesale, retail] } }
+        - { name: 'filter[has_balance]', in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageEnvelope'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/Party' } }
+    post:
+      tags: [Parties]
+      summary: Create a party
+      x-permission: party.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PartyInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Party' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /parties/{id}:
+    parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+    get:
+      tags: [Parties]
+      summary: Get a party
+      x-permission: party.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Party' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Parties]
+      summary: Update a party
+      x-permission: party.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/PartyInput'
+                - $ref: '#/components/schemas/LockVersion'
+      responses:
+        '200': { description: Updated }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /parties/{id}/opening-balance:
+    put:
+      tags: [Parties]
+      summary: Set the party's opening balance (once, at go-live or creation)
+      x-permission: party.opening_balance.set
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [side, amount, as_of_date]
+              properties:
+                side: { type: string, enum: [receivable, payable] }
+                amount: { $ref: '#/components/schemas/Money' }
+                as_of_date: { type: string, format: date }
+      responses:
+        '200': { description: Posted }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /parties/{id}/ledger:
+    get:
+      tags: [Parties]
+      summary: Party ledger with running balance
+      x-permission: party.ledger.view
+      parameters:
+        - $ref: '#/components/parameters/PublicId'
+        - $ref: '#/components/parameters/DateFrom'
+        - $ref: '#/components/parameters/DateTo'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      opening_balance: { $ref: '#/components/schemas/Money' }
+                      closing_balance: { $ref: '#/components/schemas/Money' }
+                      lines: { type: array, items: { $ref: '#/components/schemas/LedgerLine' } }
+  /parties/ageing:
+    get:
+      tags: [Parties]
+      summary: Receivables or payables ageing (0–30, 31–60, 61–90, 90+ days)
+      x-permission: party.ledger.view
+      parameters:
+        - { name: side, in: query, required: true, schema: { type: string, enum: [receivable, payable] } }
+        - { name: as_of, in: query, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        party: { $ref: '#/components/schemas/PartyRef' }
+                        d0_30: { $ref: '#/components/schemas/Money' }
+                        d31_60: { $ref: '#/components/schemas/Money' }
+                        d61_90: { $ref: '#/components/schemas/Money' }
+                        d90_plus: { $ref: '#/components/schemas/Money' }
+                        total: { $ref: '#/components/schemas/Money' }
+  /contra-settlements:
+    post:
+      tags: [Parties]
+      summary: Offset a party's receivable against its payable
+      x-permission: party.contra.create
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [party_id, doc_date, amount]
+              properties:
+                party_id: { type: string, format: uuid }
+                doc_date: { type: string, format: date }
+                amount: { $ref: '#/components/schemas/Money' }
+                notes: { type: string }
+      responses:
+        '201': { description: Posted }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  # ------------------------------------------------------------------ Accounts
+  /accounts:
+    get:
+      tags: [Accounts]
+      summary: Chart of accounts as a tree with balances
+      x-permission: accounting.account.view
+      parameters:
+        - { name: as_of, in: query, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Account' } }
+    post:
+      tags: [Accounts]
+      summary: Add an account under a group
+      x-permission: accounting.account.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountInput' }
+      responses:
+        '201': { description: Created }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /vouchers:
+    get:
+      tags: [Accounts]
+      summary: List vouchers
+      x-permission: accounting.voucher.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/DateFrom'
+        - $ref: '#/components/parameters/DateTo'
+        - { name: 'filter[type]', in: query, schema: { type: string, enum: [journal, payment, receipt, contra] } }
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Accounts]
+      summary: Create a voucher (draft)
+      description: Control accounts (receivables, payables, stock) are refused (BR-ACC-03).
+      x-permission: accounting.voucher.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VoucherInput' }
+      responses:
+        '201': { description: Created }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /vouchers/{id}/confirm:
+    post:
+      tags: [Accounts]
+      summary: Confirm and post a voucher
+      x-permission: accounting.voucher.confirm
+      parameters: [ { $ref: '#/components/parameters/PublicId' }, { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody: { $ref: '#/components/requestBodies/LockVersionBody' }
+      responses:
+        '200': { $ref: '#/components/responses/DocumentActionApplied' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  # ------------------------------------------------------------------ Catalog
+  /items:
+    get:
+      tags: [Catalog]
+      summary: List raw materials, accessories and finished items
+      x-permission: catalog.item.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - { name: 'filter[kind]', in: query, schema: { type: string, enum: [raw, accessory, finished] } }
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Catalog]
+      summary: Create a raw material or accessory item
+      x-permission: catalog.item.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ItemInput' }
+      responses:
+        '201': { description: Created }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /products:
+    get:
+      tags: [Catalog]
+      summary: List products with their variants
+      x-permission: catalog.product.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Catalog]
+      summary: Create a product
+      x-permission: catalog.product.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductInput' }
+      responses:
+        '201': { description: Created }
+  /products/{id}/variants:
+    post:
+      tags: [Catalog]
+      summary: Create variants from attribute combinations (creates the stock item and SKU)
+      x-permission: catalog.product.create
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [combinations]
+              properties:
+                combinations:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      attribute_values: { type: array, items: { type: string, example: TUR } }
+                      wholesale_price: { $ref: '#/components/schemas/Money' }
+                      retail_price: { $ref: '#/components/schemas/Money' }
+                      reorder_level: { $ref: '#/components/schemas/Qty' }
+      responses:
+        '201': { description: Variants created }
+  /catalog/sellables:
+    get:
+      tags: [Catalog]
+      summary: Variants and sets with current prices for invoice pickers (cached, no stock)
+      description: Served from Redis (`products:list:{locale}`); stock comes from `/stock/available`.
+      x-permission: sales.invoice.create
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - { name: category, in: query, schema: { type: string, enum: [wholesale, retail] } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Sellable' } }
+  /sets:
+    get:
+      tags: [Catalog]
+      summary: List product sets (3/1/1, 2/1/1, 3/2/2 …)
+      x-permission: catalog.product.view
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Catalog]
+      summary: Create a set from component variants
+      x-permission: catalog.product.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku, name_en, components]
+              properties:
+                sku: { type: string }
+                name_en: { type: string }
+                name_bn: { type: string }
+                components:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [variant_id, qty]
+                    properties:
+                      variant_id: { type: string, format: uuid }
+                      qty: { type: integer, minimum: 1 }
+      responses:
+        '201': { description: Created }
+  /prices:
+    post:
+      tags: [Catalog]
+      summary: Set a new price for a variant or set from a date
+      x-permission: catalog.price.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceInput' }
+      responses:
+        '201': { description: Price version saved; caches cleared after commit }
+  /prices/bulk-update:
+    post:
+      tags: [Catalog]
+      summary: Change prices for many variants by amount or percentage
+      x-permission: catalog.price.update
+      parameters:
+        - { name: preview, in: query, schema: { type: boolean, default: true } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [selection, change, effective_from]
+              properties:
+                selection:
+                  type: object
+                  properties:
+                    product_ids: { type: array, items: { type: string, format: uuid } }
+                    category_ids: { type: array, items: { type: string, format: uuid } }
+                    fabric: { type: string }
+                change:
+                  type: object
+                  required: [basis, value, price]
+                  properties:
+                    basis: { type: string, enum: [amount, percent] }
+                    value: { type: string }
+                    price: { type: string, enum: [wholesale, retail, both] }
+                effective_from: { type: string, format: date }
+                reason: { type: string }
+      responses:
+        '200': { description: Preview rows (old and new price) when preview=true }
+        '201': { description: Applied }
+  /prices/history:
+    get:
+      tags: [Catalog]
+      summary: Price history of a variant or set
+      x-permission: catalog.price.view
+      parameters:
+        - { name: variant_id, in: query, schema: { type: string, format: uuid } }
+        - { name: set_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: OK }
+
+  # ------------------------------------------------------------------ Units
+  /units/{serial}:
+    get:
+      tags: [Units]
+      summary: Look up a unit by serial and check whether it can be sold here
+      x-permission: inventory.unit.view
+      parameters:
+        - { name: serial, in: path, required: true, schema: { type: string, example: SC-TUR-3S-2612-000101 } }
+        - { name: for, in: query, schema: { type: string, enum: [sale, van_load, return, count] } }
+        - { name: van_trip_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Unit' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /units/{serial}/history:
+    get:
+      tags: [Units]
+      summary: Unit timeline (made, moved, sold, returned, revalued)
+      x-permission: inventory.unit.view
+      parameters:
+        - { name: serial, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/UnitEvent' } }
+  /labels/print:
+    post:
+      tags: [Units]
+      summary: Queue a label PDF for units (reprints are logged)
+      x-permission: inventory.label.print
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                serials: { type: array, items: { type: string } }
+                source: { type: string, enum: [production_entry, outsource_receive, opening_stock] }
+                source_id: { type: string, format: uuid }
+                layout: { type: string, enum: [50x25, 40x30], default: 50x25 }
+      responses:
+        '202': { $ref: '#/components/responses/JobAccepted' }
+
+  # ------------------------------------------------------------------ Inventory
+  /stock:
+    get:
+      tags: [Inventory]
+      summary: Stock on hand by item and location
+      x-permission: inventory.stock.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - { name: 'filter[kind]', in: query, schema: { type: string, enum: [raw, accessory, finished] } }
+        - { name: 'filter[location]', in: query, schema: { type: string } }
+        - { name: 'filter[below_reorder]', in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageEnvelope'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/StockBalance' } }
+  /stock/available:
+    get:
+      tags: [Inventory]
+      summary: Live sellable quantity for variants and sets at a location (not cached)
+      x-permission: sales.invoice.create
+      parameters:
+        - { name: 'ids[]', in: query, required: true, schema: { type: array, items: { type: string, format: uuid } }, style: form, explode: true }
+        - { name: location, in: query, schema: { type: string, default: MAIN } }
+      responses:
+        '200': { description: Map of id to available quantity }
+  /stock/{itemId}/movements:
+    get:
+      tags: [Inventory]
+      summary: Movement ledger of an item
+      x-permission: inventory.stock.view
+      parameters:
+        - { name: itemId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/DateFrom'
+        - $ref: '#/components/parameters/DateTo'
+      responses:
+        '200': { description: OK }
+  /stock-adjustments:
+    post:
+      tags: [Inventory]
+      summary: Create a stock adjustment (draft)
+      x-permission: inventory.adjustment.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StockAdjustmentInput' }
+      responses:
+        '201': { description: Created }
+  /stock-adjustments/{id}/confirm:
+    post:
+      tags: [Inventory]
+      summary: Confirm; above the approval limit it waits for approval
+      x-permission: inventory.adjustment.confirm
+      parameters: [ { $ref: '#/components/parameters/PublicId' }, { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody: { $ref: '#/components/requestBodies/LockVersionBody' }
+      responses:
+        '200': { $ref: '#/components/responses/DocumentActionApplied' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /stock-counts:
+    post:
+      tags: [Inventory]
+      summary: Open a count sheet (freezes system quantities)
+      x-permission: inventory.count.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [location, count_date]
+              properties:
+                location: { type: string }
+                count_date: { type: string, format: date }
+                item_ids: { type: array, items: { type: string, format: uuid } }
+      responses:
+        '201': { description: Created }
+  /stock-counts/{id}/lines:
+    put:
+      tags: [Inventory]
+      summary: Enter counted quantities and scanned serials
+      x-permission: inventory.count.manage
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                lines:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      item_id: { type: string, format: uuid }
+                      counted_qty: { $ref: '#/components/schemas/Qty' }
+                scanned_serials: { type: array, items: { type: string } }
+      responses:
+        '200': { description: Saved; returns the variance }
+  /stock-counts/{id}/post:
+    post:
+      tags: [Inventory]
+      summary: Post the variance as one stock adjustment
+      x-permission: inventory.count.manage
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      responses:
+        '200': { $ref: '#/components/responses/DocumentActionApplied' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  # ------------------------------------------------------------------ Purchase
+  /purchase-orders:
+    get:
+      tags: [Purchase]
+      summary: List purchase orders
+      x-permission: purchase.order.view
+      parameters: [ { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PerPage' }, { $ref: '#/components/parameters/Status' } ]
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Purchase]
+      summary: Create a purchase order
+      x-permission: purchase.order.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PurchaseOrderInput' }
+      responses:
+        '201': { description: Created }
+  /grns:
+    get:
+      tags: [Purchase]
+      summary: List goods received notes
+      x-permission: purchase.grn.view
+      parameters: [ { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PerPage' }, { $ref: '#/components/parameters/Status' } ]
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Purchase]
+      summary: Create a GRN (draft)
+      x-permission: purchase.grn.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GrnInput' }
+      responses:
+        '201': { description: Created }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /grns/{id}/confirm:
+    post:
+      tags: [Purchase]
+      summary: Confirm a GRN (stock in at provisional rate)
+      x-permission: purchase.grn.confirm
+      parameters: [ { $ref: '#/components/parameters/PublicId' }, { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody: { $ref: '#/components/requestBodies/LockVersionBody' }
+      responses:
+        '200': { $ref: '#/components/responses/DocumentActionApplied' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /grns/{id}/cancel:
+    post:
+      tags: [Purchase]
+      summary: Cancel a GRN that is not billed
+      x-permission: purchase.grn.cancel
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      requestBody: { $ref: '#/components/requestBodies/CancelBody' }
+      responses:
+        '200': { $ref: '#/components/responses/DocumentActionApplied' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /purchase-bills:
+    get:
+      tags: [Purchase]
+      summary: List purchase bills
+      x-permission: purchase.bill.view
+      parameters: [ { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PerPage' }, { $ref: '#/components/parameters/Status' }, { $ref: '#/components/parameters/DateFrom' }, { $ref: '#/components/parameters/DateTo' } ]
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Purchase]
+      summary: Create a purchase bill from GRNs, or a direct bill
+      x-permission: purchase.bill.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PurchaseBillInput' }
+      responses:
+        '201': { description: Created }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /purchase-bills/{id}:
+    get:
+      tags: [Purchase]
+      summary: Get a purchase bill
+      x-permission: purchase.bill.view
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      responses:
+        '200': { description: OK }
+  /purchase-bills/{id}/confirm:
+    post:
+      tags: [Purchase]
+      summary: Confirm and post the bill (payable, landed cost, rate differences)
+      x-permission: purchase.bill.confirm
+      parameters: [ { $ref: '#/components/parameters/PublicId' }, { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody: { $ref: '#/components/requestBodies/LockVersionBody' }
+      responses:
+        '200': { $ref: '#/components/responses/DocumentActionApplied' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /purchase-bills/{id}/request-edit:
+    post:
+      tags: [Purchase]
+      summary: Request an edit of a confirmed bill (applies at once for approvers)
+      x-permission: purchase.bill.request_edit
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      requestBody: { $ref: '#/components/requestBodies/EditRequestBody' }
+      responses:
+        '200': { $ref: '#/components/responses/EditApplied' }
+        '202': { $ref: '#/components/responses/EditSentForApproval' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /purchase-bills/{id}/cancel:
+    post:
+      tags: [Purchase]
+      summary: Cancel a bill (reversing entries)
+      x-permission: purchase.bill.cancel
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      requestBody: { $ref: '#/components/requestBodies/CancelBody' }
+      responses:
+        '200': { $ref: '#/components/responses/DocumentActionApplied' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /purchase-returns:
+    post:
+      tags: [Purchase]
+      summary: Create a purchase return (draft)
+      x-permission: purchase.return.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PurchaseReturnInput' }
+      responses:
+        '201': { description: Created }
+  /purchase-returns/{id}/confirm:
+    post:
+      tags: [Purchase]
+      summary: Confirm a purchase return (stock out, debit note)
+      x-permission: purchase.return.confirm
+      parameters: [ { $ref: '#/components/parameters/PublicId' }, { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody: { $ref: '#/components/requestBodies/LockVersionBody' }
+      responses:
+        '200': { $ref: '#/components/responses/DocumentActionApplied' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /supplier-payments:
+    get:
+      tags: [Purchase]
+      summary: List supplier payments
+      x-permission: purchase.payment.view
+      parameters: [ { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PerPage' }, { $ref: '#/components/parameters/DateFrom' }, { $ref: '#/components/parameters/DateTo' } ]
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Purchase]
+      summary: Pay a supplier and allocate to bills (oldest first by default)
+      x-permission: purchase.payment.create
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentInput' }
+      responses:
+        '201': { description: Confirmed and posted }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  # ------------------------------------------------------------------ Sales
+  /sales-invoices:
+    get:
+      tags: [Sales]
+      summary: List sales invoices
+      description: Salesmen with `sales.invoice.view:own` see only their own invoices.
+      x-permission: sales.invoice.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Status'
+        - $ref: '#/components/parameters/DateFrom'
+        - $ref: '#/components/parameters/DateTo'
+        - { name: 'filter[party]', in: query, schema: { type: string, format: uuid } }
+        - { name: 'filter[channel]', in: query, schema: { type: string, enum: [wholesale, retail, van] } }
+        - { name: 'filter[due]', in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageEnvelope'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/SalesInvoiceSummary' } }
+    post:
+      tags: [Sales]
+      summary: Create a sales invoice (draft)
+      description: |
+        Prices default from the customer's category. `line_discount` and `invoice_discount_pct` are
+        refused with `DISCOUNT_NOT_PERMITTED` unless the user has `sales.discount.apply`; changing
+        `unit_price` needs `sales.price.override`.
+      x-permission: sales.invoice.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SalesInvoiceInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/SalesInvoice' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /sales-invoices/{id}:
+    parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+    get:
+      tags: [Sales]
+      summary: Get a sales invoice
+      x-permission: sales.invoice.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/SalesInvoice' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Sales]
+      summary: Update a draft invoice
+      x-permission: sales.invoice.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/SalesInvoiceInput'
+                - $ref: '#/components/schemas/LockVersion'
+      responses:
+        '200': { description: Updated }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Sales]
+      summary: Delete a draft invoice
+      x-permission: sales.invoice.create
+      responses:
+        '204': { description: Deleted }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /sales-invoices/{id}/confirm:
+    post:
+      tags: [Sales]
+      summary: Confirm (number, stock out, units sold, ledger posted, cost frozen)
+      x-permission: sales.invoice.confirm
+      parameters: [ { $ref: '#/components/parameters/PublicId' }, { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/LockVersion'
+                - type: object
+                  properties:
+                    payment:
+                      type: object
+                      description: Amount received now; the rest becomes receivable
+                      properties:
+                        amount: { $ref: '#/components/schemas/Money' }
+                        method: { $ref: '#/components/schemas/PaymentMethod' }
+                        account_id: { type: string, format: uuid }
+                    credit_limit_override: { type: boolean, default: false }
+      responses:
+        '200': { $ref: '#/components/responses/DocumentActionApplied' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /sales-invoices/{id}/request-edit:
+    post:
+      tags: [Sales]
+      summary: Request an edit of a confirmed invoice
+      description: For users holding `sales.invoice.approve_edit` the edit applies at once and is logged as self-approved (BR-APR-02).
+      x-permission: sales.invoice.request_edit
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      requestBody: { $ref: '#/components/requestBodies/EditRequestBody' }
+      responses:
+        '200': { $ref: '#/components/responses/EditApplied' }
+        '202': { $ref: '#/components/responses/EditSentForApproval' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /sales-invoices/{id}/cancel:
+    post:
+      tags: [Sales]
+      summary: Cancel a confirmed invoice (reversing entries, units back in stock)
+      x-permission: sales.invoice.cancel
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      requestBody: { $ref: '#/components/requestBodies/CancelBody' }
+      responses:
+        '200': { $ref: '#/components/responses/DocumentActionApplied' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /sales-invoices/{id}/versions:
+    get:
+      tags: [Sales]
+      summary: Earlier versions with diffs, requester, approver and reason
+      x-permission: sales.invoice.view
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/DocumentVersion' } }
+  /sales-invoices/{id}/pdf:
+    get:
+      tags: [Sales]
+      summary: Invoice PDF (current version)
+      x-permission: sales.invoice.view
+      parameters:
+        - $ref: '#/components/parameters/PublicId'
+        - { name: layout, in: query, schema: { type: string, enum: [a4, thermal80], default: a4 } }
+        - { name: locale, in: query, schema: { $ref: '#/components/schemas/Locale' } }
+      responses:
+        '200':
+          description: PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '202': { $ref: '#/components/responses/JobAccepted' }
+  /sales-invoices/{id}/whatsapp-share:
+    post:
+      tags: [Sales]
+      summary: Create a 7-day signed link and a wa.me URL for the customer
+      x-permission: sales.invoice.share
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      responses:
+        '201':
+          description: Share created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppShare' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /whatsapp-shares/{id}:
+    delete:
+      tags: [Sales]
+      summary: Revoke a shared link
+      x-permission: sales.invoice.share
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      responses:
+        '204': { description: Revoked }
+  /delivery-challans:
+    post:
+      tags: [Sales]
+      summary: Create a delivery challan for an invoice (partial deliveries allowed)
+      x-permission: sales.challan.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sales_invoice_id, doc_date, lines]
+              properties:
+                sales_invoice_id: { type: string, format: uuid }
+                doc_date: { type: string, format: date }
+                delivered_to: { type: string }
+                lines:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      sales_invoice_line_id: { type: string, format: uuid }
+                      qty: { $ref: '#/components/schemas/Qty' }
+      responses:
+        '201': { description: Created }
+  /sales-returns:
+    post:
+      tags: [Sales]
+      summary: Create a sales return against an invoice (draft)
+      x-permission: sales.return.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SalesReturnInput' }
+      responses:
+        '201': { description: Created }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /sales-returns/{id}/confirm:
+    post:
+      tags: [Sales]
+      summary: Confirm a return (units back to stock or damaged, credit note)
+      x-permission: sales.return.confirm
+      parameters: [ { $ref: '#/components/parameters/PublicId' }, { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody: { $ref: '#/components/requestBodies/LockVersionBody' }
+      responses:
+        '200': { $ref: '#/components/responses/DocumentActionApplied' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /customer-receipts:
+    get:
+      tags: [Sales]
+      summary: List customer receipts
+      x-permission: sales.receipt.view
+      parameters: [ { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PerPage' }, { $ref: '#/components/parameters/DateFrom' }, { $ref: '#/components/parameters/DateTo' } ]
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Sales]
+      summary: Receive money from a customer and allocate to invoices
+      x-permission: sales.receipt.create
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReceiptInput' }
+      responses:
+        '201': { description: Confirmed and posted }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  # ------------------------------------------------------------------ Approvals
+  /approvals:
+    get:
+      tags: [Approvals]
+      summary: Approval requests
+      x-permission: approval.view
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected, self_approved], default: pending } }
+        - $ref: '#/components/parameters/Page'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/ApprovalRequest' } }
+  /approvals/{id}/approve:
+    post:
+      tags: [Approvals]
+      summary: Approve and apply the change
+      description: Refused with `SELF_APPROVAL_NOT_ALLOWED` when the approver made the request.
+      x-permission: approval.decide
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+      responses:
+        '200': { description: Approved and applied }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /approvals/{id}/reject:
+    post:
+      tags: [Approvals]
+      summary: Reject a request
+      x-permission: approval.decide
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string }
+      responses:
+        '200': { description: Rejected }
+
+  # ------------------------------------------------------------------ Audit
+  /audit-logs:
+    get:
+      tags: [Audit]
+      summary: Search the audit log (System Admin, Owner)
+      x-permission: audit.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/DateFrom'
+        - $ref: '#/components/parameters/DateTo'
+        - { name: 'filter[user]', in: query, schema: { type: string, format: uuid } }
+        - { name: 'filter[module]', in: query, schema: { type: string } }
+        - { name: 'filter[event]', in: query, schema: { type: string } }
+        - { name: 'filter[doc_no]', in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageEnvelope'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/AuditLog' } }
+
+  # ------------------------------------------------------------------ Transfer
+  /imports/templates/{type}:
+    get:
+      tags: [Transfer]
+      summary: Download an Excel import template
+      x-permission: transfer.import
+      parameters: [ { $ref: '#/components/parameters/ImportType' } ]
+      responses:
+        '200':
+          description: XLSX template
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+  /imports/{type}:
+    post:
+      tags: [Transfer]
+      summary: Upload a file and validate it (nothing is saved yet)
+      x-permission: transfer.import
+      parameters: [ { $ref: '#/components/parameters/ImportType' } ]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary, description: '.xlsx or .csv, max 10 MB and 10,000 rows' }
+      responses:
+        '202':
+          description: Validation started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportJob' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /imports/jobs/{id}:
+    get:
+      tags: [Transfer]
+      summary: Import job status, counts and error file link
+      x-permission: transfer.import
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportJob' }
+  /imports/jobs/{id}/commit:
+    post:
+      tags: [Transfer]
+      summary: Save all valid rows in one transaction
+      x-permission: transfer.import
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      responses:
+        '202': { $ref: '#/components/responses/JobAccepted' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /exports:
+    post:
+      tags: [Transfer]
+      summary: Export a list or report with the current filters
+      x-permission: transfer.export
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [list_key, format]
+              properties:
+                list_key: { type: string, example: sales_invoices }
+                filters: { type: object, additionalProperties: true }
+                columns: { type: array, items: { type: string } }
+                format: { type: string, enum: [xlsx, csv] }
+      responses:
+        '200':
+          description: File (up to 5,000 rows)
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string }
+        '202': { $ref: '#/components/responses/JobAccepted' }
+  /exports/{id}/download:
+    get:
+      tags: [Transfer]
+      summary: Download a finished export (available for 24 hours)
+      x-permission: transfer.export
+      parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+      responses:
+        '200':
+          description: File
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '410': { description: Expired }
+
+  # ------------------------------------------------------------------ Dashboards
+  /dashboards/owner:
+    get:
+      tags: [Dashboards]
+      summary: Owner dashboard figures (cached 5 minutes)
+      x-permission: dashboard.owner.view
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerDashboard' }
+  /dashboards/salesman:
+    get:
+      tags: [Dashboards]
+      summary: Salesman dashboard (own figures only)
+      x-permission: dashboard.salesman.view
+      responses:
+        '200': { description: OK }
+
+  # ------------------------------------------------------------------ Public
+  /public/invoices/{token}:
+    get:
+      tags: [Public]
+      summary: Invoice PDF behind a WhatsApp link (no login; rate-limited; every view logged)
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string, minLength: 43, maxLength: 43 } }
+      responses:
+        '200':
+          description: PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '404': { description: 'Unknown, expired or revoked link' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+components:
+  securitySchemes:
+    sanctumSession:
+      type: apiKey
+      in: cookie
+      name: fcm_session
+      description: Laravel Sanctum SPA session cookie; writes also need the X-XSRF-TOKEN header.
+
+  parameters:
+    PublicId: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    PerPage: { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+    Sort: { name: sort, in: query, description: 'Field name; prefix with - for descending, e.g. -doc_date', schema: { type: string } }
+    Search: { name: search, in: query, schema: { type: string, maxLength: 100 } }
+    Status: { name: 'filter[status]', in: query, schema: { $ref: '#/components/schemas/DocStatus' } }
+    DateFrom: { name: 'filter[date_from]', in: query, schema: { type: string, format: date } }
+    DateTo: { name: 'filter[date_to]', in: query, schema: { type: string, format: date } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: false, schema: { type: string, format: uuid } }
+    ImportType:
+      name: type
+      in: path
+      required: true
+      schema:
+        type: string
+        enum: [parties, opening_balances, items, products_variants, sets, prices, opening_stock_raw,
+               opening_stock_finished, employees, employee_advances, fixed_assets, chart_of_accounts,
+               opening_account_balances, purchase_bills, expenses]
+
+  requestBodies:
+    LockVersionBody:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LockVersion' }
+    CancelBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/LockVersion'
+              - type: object
+                required: [reason]
+                properties:
+                  reason: { type: string, minLength: 3 }
+    EditRequestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [lock_version, reason, changes]
+            properties:
+              lock_version: { type: integer }
+              reason: { type: string, minLength: 3 }
+              changes:
+                type: object
+                description: The full new header and lines, in the same shape as the create input
+                additionalProperties: true
+
+  responses:
+    ValidationError:
+      description: Validation failed
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthenticated:
+      description: Not signed in or session expired
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Missing permission or outside the user's scope
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Not found
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Stale lock_version, wrong document status, or a business rule blocked the action
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Locked:
+      description: Account temporarily locked after failed sign-ins
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooManyRequests:
+      description: Rate limit reached
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    JobAccepted:
+      description: Queued; poll the job or wait for the notification
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              job_id: { type: string, format: uuid }
+              status_url: { type: string }
+    DocumentActionApplied:
+      description: Action applied
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data: { $ref: '#/components/schemas/DocumentResult' }
+    PendingApproval:
+      description: Waiting for approval (status pending_approval)
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              approval: { $ref: '#/components/schemas/ApprovalRequest' }
+    EditApplied:
+      description: Applied at once (self-approved); returns the new version
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data: { $ref: '#/components/schemas/DocumentResult' }
+    EditSentForApproval:
+      description: Sent for approval; document status is edit_requested
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              approval: { $ref: '#/components/schemas/ApprovalRequest' }
+
+
+  schemas:
+    Money:
+      type: string
+      pattern: '^-?\d{1,16}\.\d{2}$'
+      example: '2200.00'
+    Qty:
+      type: string
+      pattern: '^\d{1,15}(\.\d{1,3})?$'
+      example: '2.500'
+    Locale:
+      type: string
+      enum: [en, bn]
+    DocStatus:
+      type: string
+      enum: [draft, pending_approval, confirmed, edit_requested, cancelled]
+    PaymentMethod:
+      type: string
+      enum: [cash, bank, bkash, nagad, cheque]
+    LockVersion:
+      type: object
+      required: [lock_version]
+      properties:
+        lock_version: { type: integer, minimum: 0 }
+    PageEnvelope:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            page: { type: integer }
+            per_page: { type: integer }
+            total: { type: integer }
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code:
+          type: string
+          description: Stable key the UI translates
+          examples: [STOCK_INSUFFICIENT, SERIAL_ALREADY_SOLD, SERIAL_UNKNOWN, PERIOD_CLOSED, CREDIT_LIMIT_EXCEEDED,
+                     DISCOUNT_NOT_PERMITTED, PRICE_OVERRIDE_NOT_PERMITTED, STALE_LOCK_VERSION,
+                     SELF_APPROVAL_NOT_ALLOWED, DOCUMENT_HAS_DEPENDENTS, INVALID_STATUS]
+        errors:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+
+    Me:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        username: { type: string }
+        locale: { $ref: '#/components/schemas/Locale' }
+        bangla_digits: { type: boolean }
+        roles: { type: array, items: { type: string } }
+        permissions: { type: array, items: { type: string } }
+        scopes:
+          type: object
+          additionalProperties: { type: string, enum: [own, all] }
+        must_change_password: { type: boolean }
+        two_factor_required: { type: boolean }
+        two_factor_enabled: { type: boolean }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        username: { type: string }
+        phone: { type: string }
+        locale: { $ref: '#/components/schemas/Locale' }
+        roles: { type: array, items: { type: string } }
+        direct_permissions: { type: array, items: { type: string } }
+        denied_permissions:
+          type: array
+          items: { type: string }
+          description: Permissions a System Admin switched off for this user.
+        effective_permissions:
+          type: array
+          items: { type: string }
+          description: Role and direct permissions minus denied ones.
+        is_active: { type: boolean }
+        last_login_at: { type: [string, 'null'], format: date-time }
+        lock_version: { type: integer }
+    UserInput:
+      type: object
+      required: [name, username, roles]
+      properties:
+        name: { type: string, maxLength: 120 }
+        username: { type: string, maxLength: 60 }
+        phone: { type: string, pattern: '^01[3-9]\d{8}$' }
+        locale: { $ref: '#/components/schemas/Locale' }
+        roles: { type: array, items: { type: string }, minItems: 1 }
+        direct_permissions: { type: array, items: { type: string } }
+        scopes:
+          type: object
+          additionalProperties: { type: string, enum: [own, all] }
+        is_active: { type: boolean }
+    PermissionDenial:
+      type: object
+      properties:
+        permission: { type: string }
+        reason: { type: string }
+        denied_by: { type: string }
+        denied_at: { type: string, format: date-time }
+    Role:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        name_bn: { type: string }
+        is_system: { type: boolean }
+        permissions: { type: array, items: { type: string } }
+
+    PartyRef:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+    Party:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: P-00001 }
+        name_en: { type: string }
+        name_bn: { type: [string, 'null'] }
+        party_type: { type: string, enum: [customer, supplier, both] }
+        customer_category: { type: [string, 'null'], enum: [wholesale, retail, null] }
+        phone: { type: [string, 'null'] }
+        address: { type: [string, 'null'] }
+        contact_person: { type: [string, 'null'] }
+        credit_limit: { $ref: '#/components/schemas/Money' }
+        payment_terms_days: { type: integer }
+        balance: { $ref: '#/components/schemas/Money' }
+        is_walk_in: { type: boolean }
+        is_active: { type: boolean }
+        lock_version: { type: integer }
+    PartyInput:
+      type: object
+      required: [name_en, party_type]
+      properties:
+        name_en: { type: string, maxLength: 150 }
+        name_bn: { type: string, maxLength: 150 }
+        party_type: { type: string, enum: [customer, supplier, both] }
+        customer_category: { type: string, enum: [wholesale, retail] }
+        phone: { type: string, pattern: '^01[3-9]\d{8}$' }
+        address: { type: string }
+        contact_person: { type: string }
+        credit_limit: { $ref: '#/components/schemas/Money' }
+        payment_terms_days: { type: integer, minimum: 0 }
+        notes: { type: string }
+        is_active: { type: boolean }
+    LedgerLine:
+      type: object
+      properties:
+        date: { type: string, format: date }
+        doc_type: { type: string }
+        doc_no: { type: string }
+        description: { type: string }
+        debit: { $ref: '#/components/schemas/Money' }
+        credit: { $ref: '#/components/schemas/Money' }
+        balance: { $ref: '#/components/schemas/Money' }
+
+    Account:
+      type: object
+      properties:
+        id: { type: string }
+        code: { type: string }
+        name_en: { type: string }
+        name_bn: { type: [string, 'null'] }
+        account_group: { type: string, enum: [asset, liability, equity, income, cost_of_sales, expense] }
+        is_header: { type: boolean }
+        is_control: { type: boolean }
+        cash_kind: { type: [string, 'null'] }
+        balance: { $ref: '#/components/schemas/Money' }
+        children: { type: array, items: { $ref: '#/components/schemas/Account' } }
+    AccountInput:
+      type: object
+      required: [code, name_en, parent_id]
+      properties:
+        code: { type: string }
+        name_en: { type: string }
+        name_bn: { type: string }
+        parent_id: { type: string }
+        cash_kind: { type: string, enum: [cash, bank, bkash, nagad] }
+        bank_name: { type: string }
+        bank_account_no: { type: string }
+    VoucherInput:
+      type: object
+      required: [voucher_type, doc_date, lines]
+      properties:
+        voucher_type: { type: string, enum: [journal, payment, receipt, contra] }
+        doc_date: { type: string, format: date }
+        narration: { type: string }
+        lines:
+          type: array
+          minItems: 2
+          items:
+            type: object
+            required: [account_id]
+            properties:
+              account_id: { type: string }
+              debit: { $ref: '#/components/schemas/Money' }
+              credit: { $ref: '#/components/schemas/Money' }
+              memo: { type: string }
+
+    ItemInput:
+      type: object
+      required: [code, name_en, kind, stock_uom]
+      properties:
+        code: { type: string }
+        name_en: { type: string }
+        name_bn: { type: string }
+        kind: { type: string, enum: [raw, accessory] }
+        category_id: { type: string, format: uuid }
+        stock_uom: { type: string, enum: [kg, pcs, m, yd, roll, box] }
+        purchase_uom: { type: string, enum: [kg, pcs, m, yd, roll, box] }
+        purchase_conversion: { $ref: '#/components/schemas/Qty' }
+        reorder_level: { $ref: '#/components/schemas/Qty' }
+    ProductInput:
+      type: object
+      required: [code, name_en]
+      properties:
+        code: { type: string }
+        name_en: { type: string }
+        name_bn: { type: string }
+        category_id: { type: string, format: uuid }
+        description_en: { type: string }
+        description_bn: { type: string }
+        is_outsourced: { type: boolean }
+    Sellable:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [variant, set] }
+        sku: { type: string }
+        name: { type: string }
+        wholesale_price: { $ref: '#/components/schemas/Money' }
+        retail_price: { $ref: '#/components/schemas/Money' }
+        components:
+          type: array
+          description: Sets only
+          items:
+            type: object
+            properties:
+              variant_id: { type: string, format: uuid }
+              qty: { type: integer }
+    PriceInput:
+      type: object
+      required: [wholesale_price, retail_price, effective_from]
+      properties:
+        variant_id: { type: string, format: uuid }
+        set_id: { type: string, format: uuid }
+        wholesale_price: { $ref: '#/components/schemas/Money' }
+        retail_price: { $ref: '#/components/schemas/Money' }
+        effective_from: { type: string, format: date }
+        reason: { type: string }
+
+    Unit:
+      type: object
+      properties:
+        serial: { type: string }
+        variant: { type: object, properties: { id: { type: string, format: uuid }, sku: { type: string }, name: { type: string } } }
+        status: { type: string, enum: [in_stock, in_van, sold, damaged, at_provider, written_off] }
+        location: { type: [string, 'null'] }
+        produced_on: { type: string, format: date }
+        unit_cost:
+          $ref: '#/components/schemas/Money'
+          x-requires-permission: cost.view
+        can_use:
+          type: boolean
+          description: Whether the unit can be added for the requested purpose (`for` parameter)
+        reason_code:
+          type: [string, 'null']
+          examples: [SERIAL_ALREADY_SOLD, SERIAL_NOT_IN_VAN, SERIAL_DAMAGED]
+        sold_on_invoice: { type: [string, 'null'] }
+    UnitEvent:
+      type: object
+      properties:
+        event: { type: string }
+        from_status: { type: [string, 'null'] }
+        to_status: { type: [string, 'null'] }
+        doc_no: { type: [string, 'null'] }
+        user: { type: [string, 'null'] }
+        at: { type: string, format: date-time }
+
+    StockBalance:
+      type: object
+      properties:
+        item: { type: object, properties: { id: { type: string, format: uuid }, code: { type: string }, name: { type: string }, kind: { type: string } } }
+        location: { type: string }
+        qty_on_hand: { $ref: '#/components/schemas/Qty' }
+        uom: { type: string }
+        reorder_level: { $ref: '#/components/schemas/Qty' }
+        avg_cost:
+          $ref: '#/components/schemas/Money'
+          x-requires-permission: cost.view
+        value:
+          $ref: '#/components/schemas/Money'
+          x-requires-permission: cost.view
+    StockAdjustmentInput:
+      type: object
+      required: [doc_date, location, reason, lines]
+      properties:
+        doc_date: { type: string, format: date }
+        location: { type: string }
+        reason: { type: string, enum: [damage, wastage, count, van_missing, other] }
+        notes: { type: string }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [item_id, qty_change]
+            properties:
+              item_id: { type: string, format: uuid }
+              qty_change: { type: string, description: Signed quantity, pattern: '^-?\d+(\.\d{1,3})?$' }
+              serials: { type: array, items: { type: string } }
+
+    PurchaseOrderInput:
+      type: object
+      required: [party_id, doc_date, lines]
+      properties:
+        party_id: { type: string, format: uuid }
+        doc_date: { type: string, format: date }
+        expected_date: { type: string, format: date }
+        notes: { type: string }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [item_id, qty, rate]
+            properties:
+              item_id: { type: string, format: uuid }
+              qty: { $ref: '#/components/schemas/Qty' }
+              rate: { $ref: '#/components/schemas/Money' }
+    GrnInput:
+      type: object
+      required: [party_id, doc_date, location, lines]
+      properties:
+        party_id: { type: string, format: uuid }
+        doc_date: { type: string, format: date }
+        purchase_order_id: { type: string, format: uuid }
+        location: { type: string, default: MAIN }
+        supplier_challan_no: { type: string }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [item_id, qty, provisional_rate]
+            properties:
+              item_id: { type: string, format: uuid }
+              purchase_order_line_id: { type: string, format: uuid }
+              qty: { $ref: '#/components/schemas/Qty' }
+              provisional_rate: { $ref: '#/components/schemas/Money' }
+        allocation_basis:
+          type: string
+          enum: [qty, value]
+          default: qty
+          description: How charges are spread over the lines as landed cost (qty = by kg).
+        charges:
+          type: array
+          description: >-
+            Transport and loading paid when the goods arrive. Added to the stock cost of
+            the lines. Give paid_from_account for cash paid now, or paid_to_party_id for a
+            transporter paid later; exactly one.
+          items: { $ref: '#/components/schemas/InwardCharge' }
+    InwardCharge:
+      type: object
+      required: [charge_type, amount]
+      properties:
+        charge_type: { type: string, enum: [transport, loading, other] }
+        description: { type: string }
+        amount: { $ref: '#/components/schemas/Money' }
+        paid_from_account: { type: string, description: 'Cash/bank account code, e.g. 1110' }
+        paid_to_party_id: { type: string, format: uuid, description: Transporter (a supplier party) }
+    PurchaseBillInput:
+      type: object
+      required: [party_id, doc_date, lines]
+      properties:
+        party_id: { type: string, format: uuid }
+        doc_date: { type: string, format: date }
+        supplier_bill_no: { type: string }
+        grn_ids: { type: array, items: { type: string, format: uuid } }
+        is_direct: { type: boolean, default: false }
+        location: { type: string }
+        allocation_basis: { type: string, enum: [value, qty], default: value }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [qty, rate]
+            properties:
+              grn_line_id: { type: string, format: uuid }
+              item_id: { type: string, format: uuid }
+              expense_account_id: { type: string }
+              description: { type: string }
+              qty: { $ref: '#/components/schemas/Qty' }
+              rate: { $ref: '#/components/schemas/Money' }
+        charges:
+          type: array
+          description: >-
+            Charges on the supplier's bill. Leave both payment fields empty when the
+            supplier bills the transport; set one when it was paid or is owed elsewhere.
+          items: { $ref: '#/components/schemas/InwardCharge' }
+    PurchaseReturnInput:
+      type: object
+      required: [party_id, doc_date, location, lines]
+      properties:
+        party_id: { type: string, format: uuid }
+        purchase_bill_id: { type: string, format: uuid }
+        doc_date: { type: string, format: date }
+        location: { type: string }
+        reason: { type: string }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [item_id, qty]
+            properties:
+              item_id: { type: string, format: uuid }
+              purchase_bill_line_id: { type: string, format: uuid }
+              qty: { $ref: '#/components/schemas/Qty' }
+    PaymentInput:
+      type: object
+      required: [party_id, doc_date, account_id, method, amount]
+      properties:
+        party_id: { type: string, format: uuid }
+        doc_date: { type: string, format: date }
+        account_id: { type: string, description: 'Cash, bank or mobile account it is paid from' }
+        method: { $ref: '#/components/schemas/PaymentMethod' }
+        cheque_no: { type: string }
+        cheque_date: { type: string, format: date }
+        amount: { $ref: '#/components/schemas/Money' }
+        allocations:
+          type: array
+          description: Omit to allocate oldest first; any remainder stays on account
+          items:
+            type: object
+            required: [document_id, amount]
+            properties:
+              document_id: { type: string, format: uuid }
+              amount: { $ref: '#/components/schemas/Money' }
+        notes: { type: string }
+    ReceiptInput:
+      allOf:
+        - $ref: '#/components/schemas/PaymentInput'
+        - type: object
+          properties:
+            sales_order_id: { type: string, format: uuid, description: Advance against an order }
+            van_trip_id: { type: string, format: uuid }
+
+    SalesInvoiceInput:
+      type: object
+      required: [party_id, doc_date, lines]
+      properties:
+        party_id: { type: string, format: uuid }
+        doc_date: { type: string, format: date }
+        channel: { type: string, enum: [wholesale, retail, van], description: Defaults from the customer category }
+        van_trip_id: { type: string, format: uuid }
+        sales_order_id: { type: string, format: uuid }
+        invoice_discount_pct: { type: string, pattern: '^\d{1,3}(\.\d{1,2})?$' }
+        round_off: { $ref: '#/components/schemas/Money' }
+        notes: { type: string }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [qty]
+            properties:
+              variant_id: { type: string, format: uuid }
+              set_id: { type: string, format: uuid }
+              sales_order_line_id: { type: string, format: uuid }
+              qty: { $ref: '#/components/schemas/Qty' }
+              unit_price: { $ref: '#/components/schemas/Money' }
+              line_discount: { $ref: '#/components/schemas/Money' }
+              serials:
+                type: array
+                items: { type: string }
+                description: Required for finished goods; count must equal qty (for sets, qty × components)
+    SalesInvoiceSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        doc_no: { type: [string, 'null'] }
+        doc_date: { type: string, format: date }
+        party: { $ref: '#/components/schemas/PartyRef' }
+        channel: { type: string }
+        status: { $ref: '#/components/schemas/DocStatus' }
+        version: { type: integer }
+        grand_total: { $ref: '#/components/schemas/Money' }
+        paid_total: { $ref: '#/components/schemas/Money' }
+        due: { $ref: '#/components/schemas/Money' }
+        delivery_status: { type: string }
+    SalesInvoice:
+      allOf:
+        - $ref: '#/components/schemas/SalesInvoiceSummary'
+        - type: object
+          properties:
+            subtotal: { $ref: '#/components/schemas/Money' }
+            invoice_discount_pct: { type: string }
+            invoice_discount: { $ref: '#/components/schemas/Money' }
+            round_off: { $ref: '#/components/schemas/Money' }
+            due_date: { type: [string, 'null'], format: date }
+            salesman: { type: [string, 'null'] }
+            lock_version: { type: integer }
+            lines:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  line_no: { type: integer }
+                  sku: { type: string }
+                  name: { type: string }
+                  qty: { $ref: '#/components/schemas/Qty' }
+                  unit_price: { $ref: '#/components/schemas/Money' }
+                  line_discount: { $ref: '#/components/schemas/Money' }
+                  line_total: { $ref: '#/components/schemas/Money' }
+                  serials: { type: array, items: { type: string } }
+                  unit_cost_at_sale:
+                    $ref: '#/components/schemas/Money'
+                    x-requires-permission: cost.view
+            pending_approval: { $ref: '#/components/schemas/ApprovalRequest' }
+    SalesReturnInput:
+      type: object
+      required: [sales_invoice_id, doc_date, lines]
+      properties:
+        sales_invoice_id: { type: string, format: uuid }
+        doc_date: { type: string, format: date }
+        settlement: { type: string, enum: [credit, cash_refund], default: credit }
+        refund_account_id: { type: string }
+        reason: { type: string }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [sales_invoice_line_id, qty]
+            properties:
+              sales_invoice_line_id: { type: string, format: uuid }
+              qty: { $ref: '#/components/schemas/Qty' }
+              serials: { type: array, items: { type: string } }
+              condition: { type: string, enum: [good, damaged], default: good }
+    DocumentResult:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        doc_no: { type: string }
+        status: { $ref: '#/components/schemas/DocStatus' }
+        version: { type: integer }
+        lock_version: { type: integer }
+    DocumentVersion:
+      type: object
+      properties:
+        version: { type: integer }
+        snapshot: { type: object, additionalProperties: true }
+        diff:
+          type: object
+          description: '{ "field or line path": [old, new] }'
+          additionalProperties: true
+        requested_by: { type: string }
+        approved_by: { type: string }
+        reason: { type: string }
+        created_at: { type: string, format: date-time }
+    WhatsAppShare:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        link: { type: string, format: uri, example: 'https://app.example.com/i/Xb3k…' }
+        wa_url: { type: string, format: uri, example: 'https://wa.me/8801711555101?text=…' }
+        expires_at: { type: string, format: date-time }
+
+    ApprovalRequest:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        action: { type: string, example: sales_invoice.edit }
+        subject: { type: object, properties: { type: { type: string }, id: { type: string, format: uuid }, doc_no: { type: string } } }
+        reason: { type: string }
+        status: { type: string, enum: [pending, approved, rejected, withdrawn, self_approved] }
+        requested_by: { type: string }
+        requested_at: { type: string, format: date-time }
+        decided_by: { type: [string, 'null'] }
+        decided_at: { type: [string, 'null'], format: date-time }
+        diff: { type: object, additionalProperties: true }
+        can_decide: { type: boolean, description: False for the requester and for users without approval.decide }
+    AuditLog:
+      type: object
+      properties:
+        id: { type: integer }
+        occurred_at: { type: string, format: date-time }
+        user: { type: [string, 'null'] }
+        roles: { type: array, items: { type: string } }
+        ip: { type: [string, 'null'] }
+        event: { type: string }
+        module: { type: string }
+        subject_type: { type: [string, 'null'] }
+        doc_no: { type: [string, 'null'] }
+        changes: { type: [object, 'null'], additionalProperties: true }
+        reason: { type: [string, 'null'] }
+    ImportJob:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        import_type: { type: string }
+        status: { type: string, enum: [uploaded, validating, validated, committing, committed, failed, cancelled] }
+        rows_total: { type: integer }
+        rows_new: { type: integer }
+        rows_updated: { type: integer }
+        rows_error: { type: integer }
+        error_file_url: { type: [string, 'null'] }
+    OwnerDashboard:
+      type: object
+      properties:
+        as_of: { type: string, format: date-time }
+        sales_today: { $ref: '#/components/schemas/Money' }
+        sales_month: { $ref: '#/components/schemas/Money' }
+        gross_profit_month: { $ref: '#/components/schemas/Money' }
+        net_profit_last_closed_month: { $ref: '#/components/schemas/Money' }
+        cash_balances:
+          type: array
+          items:
+            type: object
+            properties:
+              account: { type: string }
+              balance: { $ref: '#/components/schemas/Money' }
+        receivables_total: { $ref: '#/components/schemas/Money' }
+        payables_total: { $ref: '#/components/schemas/Money' }
+        top_products:
+          type: array
+          items:
+            type: object
+            properties:
+              sku: { type: string }
+              name: { type: string }
+              gross_profit: { $ref: '#/components/schemas/Money' }
+        low_stock_count: { type: integer }
+        pending_approvals: { type: integer }
