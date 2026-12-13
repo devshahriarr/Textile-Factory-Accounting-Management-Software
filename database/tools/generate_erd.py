@@ -13,7 +13,8 @@ from collections import defaultdict
 
 MODULES = {
     "Access": ["users", "roles", "permissions", "model_has_roles", "model_has_permissions",
-               "role_has_permissions", "permission_scopes", "role_ip_allowlist", "login_attempts"],
+               "role_has_permissions", "permission_scopes", "role_default_scopes", "role_ip_allowlist",
+               "login_attempts"],
     "Core & audit": ["companies", "settings", "fiscal_years", "periods", "number_series", "attachments",
                      "notifications", "print_templates", "audit_logs", "approval_requests"],
     "Parties & accounting": ["parties", "party_balances", "party_opening_balances", "contra_settlements",

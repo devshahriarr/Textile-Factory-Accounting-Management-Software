@@ -106,6 +106,15 @@ CREATE TABLE permission_scopes (
   PRIMARY KEY (user_id, permission_id)
 );
 
+-- default scope a role gives (e.g. Salesman sees only own invoices); copied to
+-- permission_scopes when the role is assigned, then editable per user
+CREATE TABLE role_default_scopes (
+  role_id       bigint NOT NULL REFERENCES roles(id),
+  permission_id bigint NOT NULL REFERENCES permissions(id),
+  scope         varchar(3) NOT NULL CHECK (scope IN ('own','all')),
+  PRIMARY KEY (role_id, permission_id)
+);
+
 -- optional IP allowlist per role (BR-AUT-10)
 CREATE TABLE role_ip_allowlist (
   id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

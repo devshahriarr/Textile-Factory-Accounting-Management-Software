@@ -2,7 +2,7 @@
 
 Generated from `database/schema/fcm_schema.sql` by `database/tools/generate_erd.py`. Do not edit by hand; change the schema and re-run the script.
 
-124 tables in 10 modules. Audit columns (`created_at`, `updated_at`, `created_by`, `updated_by`, `lock_version`) are left out of the diagrams. Relationships to tables in other modules are listed under each diagram.
+125 tables in 10 modules. Audit columns (`created_at`, `updated_at`, `created_by`, `updated_by`, `lock_version`) are left out of the diagrams. Relationships to tables in other modules are listed under each diagram.
 
 ## Contents
 - [Access](#access)
@@ -72,6 +72,11 @@ erDiagram
     int8 permission_id PK,FK
     varchar scope
   }
+  role_default_scopes {
+    int8 role_id PK,FK
+    int8 permission_id PK,FK
+    varchar scope
+  }
   role_ip_allowlist {
     int8 id PK
     int8 role_id FK
@@ -94,6 +99,8 @@ erDiagram
   roles ||--}o role_has_permissions : "role_id"
   users ||--}o permission_scopes : "user_id"
   permissions ||--}o permission_scopes : "permission_id"
+  roles ||--}o role_default_scopes : "role_id"
+  permissions ||--}o role_default_scopes : "permission_id"
   roles ||--}o role_ip_allowlist : "role_id"
   users |o--}o login_attempts : "user_id"
 ```
@@ -360,12 +367,12 @@ erDiagram
     bool is_active
     int8 last_generated_period_id FK
   }
-  accounts ||--}o journal_lines : "account_id"
-  parties |o--}o journal_lines : "party_id"
-  parties ||--|o party_balances : "party_id"
   accounts |o--}o accounts : "parent_id"
   journal_entries |o--|o journal_entries : "reverses_entry_id"
   journal_entries ||--}o journal_lines : "journal_entry_id"
+  accounts ||--}o journal_lines : "account_id"
+  parties |o--}o journal_lines : "party_id"
+  parties ||--|o party_balances : "party_id"
   parties ||--|o party_opening_balances : "party_id"
   journal_entries |o--}o party_opening_balances : "journal_entry_id"
   parties ||--}o contra_settlements : "party_id"
@@ -375,9 +382,9 @@ erDiagram
   bank_reconciliations ||--}o bank_reconciliation_lines : "bank_reconciliation_id"
   journal_lines ||--|o bank_reconciliation_lines : "journal_line_id"
   accounts ||--}o expense_categories : "account_id"
+  expense_categories ||--}o expenses : "expense_category_id"
   accounts |o--}o expenses : "paid_from_account_id"
   parties |o--}o expenses : "party_id"
-  expense_categories ||--}o expenses : "expense_category_id"
   expense_categories ||--}o recurring_expenses : "expense_category_id"
   parties |o--}o recurring_expenses : "party_id"
   recurring_expenses |o--}o expenses : "recurring_expense_id"
@@ -515,15 +522,15 @@ erDiagram
     qty fabric_kg
     int8 sales_order_line_id FK
   }
-  item_categories |o--}o item_categories : "parent_id"
+  variants ||--}o variant_attribute_values : "variant_id"
   attribute_values ||--}o variant_attribute_values : "attribute_value_id"
-  item_categories |o--}o items : "category_id"
   item_categories |o--}o products : "category_id"
   products ||--}o product_images : "product_id"
   attributes ||--}o attribute_values : "attribute_id"
+  item_categories |o--}o item_categories : "parent_id"
   products ||--}o variants : "product_id"
   items ||--|o variants : "item_id"
-  variants ||--}o variant_attribute_values : "variant_id"
+  item_categories |o--}o items : "category_id"
   product_sets ||--}o product_set_components : "set_id"
   variants ||--}o product_set_components : "variant_id"
   variants ||--}o boms : "variant_id"
@@ -533,8 +540,8 @@ erDiagram
   product_sets |o--}o prices : "set_id"
   products ||--}o custom_size_rates : "product_id"
   attribute_values ||--}o custom_size_rates : "fabric_value_id"
-  variants ||--|o custom_size_specs : "variant_id"
   products ||--}o custom_size_specs : "product_id"
+  variants ||--|o custom_size_specs : "variant_id"
   attribute_values ||--}o custom_size_specs : "fabric_value_id"
 ```
 
@@ -655,15 +662,15 @@ erDiagram
     int8 scanned_by FK
     timestamptz scanned_at
   }
-  stock_adjustment_lines ||--}o stock_adjustment_line_units : "line_id"
-  units ||--}o stock_adjustment_line_units : "unit_id"
+  stock_adjustments ||--}o stock_adjustment_lines : "stock_adjustment_id"
   locations ||--}o stock_movements : "location_id"
   stock_movements |o--|o stock_movements : "reverses_movement_id"
   locations ||--}o stock_balances : "location_id"
-  stock_adjustments ||--}o stock_adjustment_lines : "stock_adjustment_id"
   locations |o--}o units : "location_id"
   units ||--}o unit_events : "unit_id"
   locations ||--}o stock_adjustments : "location_id"
+  stock_adjustment_lines ||--}o stock_adjustment_line_units : "line_id"
+  units ||--}o stock_adjustment_line_units : "unit_id"
   locations ||--}o stock_counts : "location_id"
   stock_adjustments |o--}o stock_counts : "stock_adjustment_id"
   stock_counts ||--}o stock_count_lines : "stock_count_id"
@@ -814,7 +821,6 @@ erDiagram
     int8 purchase_bill_id FK
     money_bdt amount
   }
-  grn_lines |o--}o purchase_bill_lines : "grn_line_id"
   purchase_orders ||--}o purchase_order_lines : "purchase_order_id"
   purchase_orders |o--}o grns : "purchase_order_id"
   grns ||--}o grn_lines : "grn_id"
@@ -822,6 +828,7 @@ erDiagram
   purchase_bills ||--}o purchase_bill_grns : "purchase_bill_id"
   grns ||--}o purchase_bill_grns : "grn_id"
   purchase_bills ||--}o purchase_bill_lines : "purchase_bill_id"
+  grn_lines |o--}o purchase_bill_lines : "grn_line_id"
   purchase_bills ||--}o purchase_bill_charges : "purchase_bill_id"
   purchase_bills |o--}o purchase_returns : "purchase_bill_id"
   purchase_returns ||--}o purchase_return_lines : "purchase_return_id"

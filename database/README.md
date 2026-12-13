@@ -4,10 +4,11 @@ The reference PostgreSQL 16 schema for FCM Version 1. Laravel migrations will be
 
 | Path | What it is |
 | --- | --- |
-| `schema/fcm_schema.sql` | Full schema: 124 tables, domains, indexes, triggers and the `fcm_app` role |
+| `schema/fcm_schema.sql` | Full schema: 125 tables, domains, indexes, triggers and the `fcm_app` role |
 | `tests/test_schema_rules.sh` | 18 tests that prove the database rules reject bad data |
 | `tools/generate_erd.py` | Rebuilds `docs/design/erd.md` (Mermaid ER diagrams) from a loaded database |
-| `seeds/` | Seed data (added in the next step) |
+| `seeds/fcm_seed.sql` | Base data for a new installation (see below) |
+| `tests/test_seed.sh` | 16 checks that the seed is complete and matches the API spec |
 
 ## Load and test
 
@@ -16,6 +17,15 @@ createdb fcm_dev
 psql -v ON_ERROR_STOP=1 -d fcm_dev -f database/schema/fcm_schema.sql
 DB=fcm_dev bash database/tests/test_schema_rules.sh      # expect: 18 passed, 0 failed
 python3 database/tools/generate_erd.py --db fcm_dev --out docs/design/erd.md
+```
+
+Load the seed into a fresh database (not the one the rule tests used):
+
+```bash
+createdb fcm_app
+psql -v ON_ERROR_STOP=1 -d fcm_app -f database/schema/fcm_schema.sql
+psql -v ON_ERROR_STOP=1 -d fcm_app -f database/seeds/fcm_seed.sql
+bash database/tests/test_seed.sh                         # builds its own scratch DBs; expect: 16 passed
 ```
 
 Run the tests against a scratch database: they insert fixture rows.
@@ -31,3 +41,25 @@ Run the tests against a scratch database: they insert fixture rows.
 - Only one open van trip per vehicle, one payroll run, one depreciation run and one active costing run per period.
 
 Error messages start with a stable code (`JOURNAL_UNBALANCED`, `PERIOD_CLOSED`, `PERIOD_DATE_MISMATCH`, `APPEND_ONLY`) that the API maps to translated messages.
+
+## Seed data
+
+`seeds/fcm_seed.sql` loads everything a new installation needs before the client's Excel import:
+
+| Data | Content |
+| --- | --- |
+| Settings | Approval limit 5,000 BDT, salary divisor 30, owner discount alert 10%, WhatsApp link 7 days, session and lockout limits, cache TTLs |
+| Fiscal year | 2026-27 (July–June), 12 open periods, 27 number series (`SI-2627-000001` style) |
+| Locations | `MAIN`, `FLOOR` (work in progress), `DAMAGED`; vehicle and provider locations are created with those records |
+| Chart of accounts | 69 accounts in 6 groups. `system_key` is the name the posting code uses (`AR_CONTROL`, `FG_STOCK`, `COGS`, `SALES_VAN` …); control accounts accept only system postings |
+| Expense categories | 10, each with its account and cost class (factory overhead / selling / administrative) |
+| Asset classes | 6 with default depreciation method, rate and accounts |
+| Leave types | Casual, sick, annual (paid); unpaid |
+| Catalog | 10 item categories; fabric and size attribute values |
+| Permissions | 105 in `module.resource.action` form, including every `x-permission` in `docs/api/openapi.yaml` |
+| Roles | The six PRD roles with their permission sets; Salesman gets `own` scope on parties, invoices and van trips |
+| Print templates | Invoice (A4 / 80 mm), challan, receipt, bill, payslip and label views, English and Bangla |
+| Walk-in customer | `P-00000`, the built-in retail customer |
+
+No users are seeded. The first System Admin is created with `php artisan fcm:create-admin` so no password is ever in the repository. Depreciation rates and the salary divisor are marked `CONFIRM` in the file: check them with the client before go-live.
+
