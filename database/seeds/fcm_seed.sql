@@ -4,7 +4,7 @@
 --
 -- Contains: settings, fiscal year 2026-27 with periods and number series,
 -- stock locations, chart of accounts with posting keys, expense categories,
--- asset classes, leave types, catalog categories and attributes, the full
+-- asset classes, catalog categories and attributes, the full
 -- permission catalogue, the six roles with their permissions and default
 -- scopes, print templates and the walk-in customer.
 --
@@ -30,7 +30,6 @@ INSERT INTO settings (key, value, description) VALUES
   ('approval.stock_adjustment_limit',   '5000',  'BDT; adjustments above this value need approval (BR-APR-01)'),
   ('discount.per_user_cap_enabled',     'false', 'Version 1 has no discount limit (FR-DSC-03)'),
   ('alerts.owner_discount_pct',         '10',    'Owner alert when a line discount exceeds this percent (BR-AUD-05)'),
-  ('payroll.salary_divisor',            '30',    'Absence deduction = salary / divisor x unpaid days. CONFIRM'),
   ('whatsapp.link_valid_days',          '7',     'Shared invoice links expire after this many days'),
   ('session.idle_minutes',              '30',    'Idle timeout'),
   ('session.absolute_hours',            '12',    'Absolute session lifetime'),
@@ -204,15 +203,6 @@ JOIN accounts ad ON ad.system_key = v.ad
 JOIN accounts de ON de.system_key = v.dep;
 
 -- ---------------------------------------------------------------------
--- Payroll: leave types (paid / unpaid)
--- ---------------------------------------------------------------------
-INSERT INTO leave_types (code, name_en, name_bn, is_paid) VALUES
-  ('CL', 'Casual leave',  'নৈমিত্তিক ছুটি', true),
-  ('SL', 'Sick leave',    'অসুস্থতাজনিত ছুটি', true),
-  ('AL', 'Annual leave',  'বার্ষিক ছুটি',    true),
-  ('UL', 'Unpaid leave',  'বিনা বেতনে ছুটি', false);
-
--- ---------------------------------------------------------------------
 -- Catalog: categories and attributes (colours are added by the client)
 -- ---------------------------------------------------------------------
 INSERT INTO item_categories (code, name_en, name_bn) VALUES
@@ -254,7 +244,8 @@ INSERT INTO permissions (name, module, description_en) VALUES
   ('access.user.update','access','Change users, roles and scopes'),
   ('access.user.reset_password','access','Reset another user''s password'),
   ('access.role.view','access','View roles and permissions'),
-  ('access.role.update','access','Change role permissions'),
+  ('access.role.update','access','Change role permissions (System Admin only)'),
+  ('access.permission.restrict','access','Switch off permissions for a user (System Admin only)'),
   ('access.session.manage','access','View and end user sessions'),
   ('settings.manage','access','Change system settings'),
   ('audit.view','access','Search the audit log'),
@@ -347,7 +338,6 @@ INSERT INTO permissions (name, module, description_en) VALUES
   -- payroll (milestone 1b)
   ('payroll.employee.view','payroll','View employees'),
   ('payroll.employee.manage','payroll','Manage employees and salaries'),
-  ('payroll.attendance.manage','payroll','Attendance and overtime'),
   ('payroll.advance.manage','payroll','Salary advances'),
   ('payroll.bonus.manage','payroll','Festival bonuses'),
   ('payroll.run.manage','payroll','Calculate payroll runs'),
@@ -380,9 +370,19 @@ INSERT INTO roles (name, name_bn, is_system) VALUES
   ('store_production',   'স্টোর / প্রোডাকশন',          true),
   ('salesman',           'সেলসম্যান',                  true);
 
--- System Admin and Owner: everything
+-- System Admin (the technical lead): everything, always. The database refuses to
+-- remove a permission from this role or to restrict a System Admin user.
 INSERT INTO role_has_permissions (permission_id, role_id)
-SELECT p.id, r.id FROM permissions p, roles r WHERE r.name IN ('system_admin','owner');
+SELECT p.id, r.id FROM permissions p, roles r WHERE r.name = 'system_admin';
+
+-- Owner: every business permission and user management by default. Cannot change
+-- roles, restrict users or change system settings; a System Admin can switch off
+-- any of the owner's permissions, for the role or for one owner user.
+INSERT INTO role_has_permissions (permission_id, role_id)
+SELECT p.id, r.id FROM permissions p, roles r
+WHERE r.name = 'owner'
+  AND p.name NOT IN ('access.role.update', 'access.permission.restrict', 'settings.manage',
+                     'dashboard.admin.view', 'access.session.manage');
 
 -- Accounts Manager: all business permissions incl. approvals; no user admin, settings or audit
 INSERT INTO role_has_permissions (permission_id, role_id)

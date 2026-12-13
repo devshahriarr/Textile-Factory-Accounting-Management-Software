@@ -21,7 +21,7 @@ Plan for building Version 1 (milestones 1a, 1b and 1c) from the design in this r
 | 4 | 9–10 | 1a | Sales invoice, returns, receipts, WhatsApp, PDFs | Full sale from scan to WhatsApp |
 | 5 | 11–12 | 1a | Excel import/export, dashboards, 1a hardening | **1a sign-off**; opening balances imported |
 | 6 | 13–14 | 1b | Production, wastage, outsourced mattresses | Fabric to finished sofa cover |
-| 7 | 15–16 | 1b | Payroll, attendance, overtime, advances, bonuses | Payroll run and payslips |
+| 7 | 15–16 | 1b | Payroll: monthly salary paid, advances, bonuses | Salary sheet and payslips |
 | 8 | 17–18 | 1b | Van sales, expenses, fixed assets, depreciation | Van trip, depreciation run · **≈70% → second payment** |
 | 9 | 19–20 | 1c | Monthly costing, period close, vouchers, bank reconciliation | Cost per product for a month |
 | 10 | 21–22 | 1c | Financial and business reports | Trial balance, P&L, balance sheet |
@@ -49,6 +49,7 @@ API tags: Auth, Users & roles, Approvals, Audit.
 
 - Sanctum cookie login, Fortify 2FA for admin roles, lockout after 5 failures, idle and absolute session timeouts, session list and revoke.
 - Users, roles, permission matrix screen, per-user scope (`own` / `all`), role IP allow-list.
+- System Admin (technical lead) always has full access and alone can change roles or switch off permissions for any other user, Owner included; enforced in the API and the database.
 - Hash-chained audit log written by a model observer; audit search screen.
 - Approval engine: request, approve, reject, self-approval for holders of the approve permission; approval inbox.
 - App shell: navigation by permission, language switch, Bangla number and date formatting.
@@ -73,6 +74,7 @@ API tags: Inventory, Units, Purchase.
 
 - PostingService (the only writer of journal entries) and stock movement service with moving weighted average cost; property tests that every posting balances.
 - Purchase order → GRN (stock in, GRN clearing) → bill (AP, price variance) → supplier payment; purchase returns; bill edit through approval.
+- Transport and loading costs on the GRN or the bill, paid in cash or owed to a transporter, spread over the lines by kg and added to stock cost (landed cost).
 - Unit serials `<SKU>-<YYMM>-<6 digits>`, label printing (50×25 mm), unit lookup and history.
 - Stock view by location, stock adjustments with the 5,000 BDT approval limit, stock counts.
 
@@ -111,10 +113,10 @@ Exit: **milestone 1a signed off by the client.** The client may start using sale
 
 ## Sprint 7 — Payroll (weeks 15–16)
 
-- Employees, monthly salary, attendance and leave, hourly overtime.
+- Employees and monthly salary with history. No attendance, leave or late records in Version 1.
 - Salary advances with recovery, festival bonuses.
-- Payroll run (salary ÷ 30 for absence), approval, cash payment, payslips (Bangla and English).
-- Acceptance test SRS AT-11 (net pay 14,300).
+- Monthly salary sheet: salary filled from the employee record, overtime and bonus typed as amounts, advance recovery; no absence or late deductions.
+- Approval, cash payment, payslips (Bangla and English), salary paid report by employee and month.
 
 ## Sprint 8 — Van sales, expenses, assets (weeks 17–18)
 
@@ -153,4 +155,4 @@ Exit: **beta launch** — final payment due and the one-month support period beg
 | Costing rules differ from how the owner thinks about cost | Disputed profit figures | Show a worked costing example on real data in sprint 6, before building sprint 9 |
 | Barcode printer or scanner model unknown | Labels or scanning fail on site | Get the hardware model in sprint 0; test with the real device in sprint 3 |
 | Scope added mid-project | Delay to beta | New requests go to a change list priced separately, as the proposal states |
-| Salary divisor and depreciation rates unconfirmed (`CONFIRM` in the seed) | Wrong payroll or asset values | Confirm with the client's accountant before sprint 7 |
+| Depreciation rates unconfirmed (`CONFIRM` in the seed) | Wrong asset values | Confirm with the client's accountant before sprint 8 |

@@ -2,7 +2,7 @@
 
 Generated from `database/schema/fcm_schema.sql` by `database/tools/generate_erd.py`. Do not edit by hand; change the schema and re-run the script.
 
-125 tables in 10 modules. Audit columns (`created_at`, `updated_at`, `created_by`, `updated_by`, `lock_version`) are left out of the diagrams. Relationships to tables in other modules are listed under each diagram.
+124 tables in 10 modules. Audit columns (`created_at`, `updated_at`, `created_by`, `updated_by`, `lock_version`) are left out of the diagrams. Relationships to tables in other modules are listed under each diagram.
 
 ## Contents
 - [Access](#access)
@@ -77,6 +77,13 @@ erDiagram
     int8 permission_id PK,FK
     varchar scope
   }
+  user_permission_denials {
+    int8 user_id PK,FK
+    int8 permission_id PK,FK
+    varchar reason
+    int8 denied_by FK
+    timestamptz denied_at
+  }
   role_ip_allowlist {
     int8 id PK
     int8 role_id FK
@@ -101,6 +108,9 @@ erDiagram
   permissions ||--}o permission_scopes : "permission_id"
   roles ||--}o role_default_scopes : "role_id"
   permissions ||--}o role_default_scopes : "permission_id"
+  users ||--}o user_permission_denials : "user_id"
+  permissions ||--}o user_permission_denials : "permission_id"
+  users ||--}o user_permission_denials : "denied_by"
   roles ||--}o role_ip_allowlist : "role_id"
   users |o--}o login_attempts : "user_id"
 ```
@@ -367,11 +377,11 @@ erDiagram
     bool is_active
     int8 last_generated_period_id FK
   }
+  accounts ||--}o journal_lines : "account_id"
+  parties |o--}o journal_lines : "party_id"
   accounts |o--}o accounts : "parent_id"
   journal_entries |o--|o journal_entries : "reverses_entry_id"
   journal_entries ||--}o journal_lines : "journal_entry_id"
-  accounts ||--}o journal_lines : "account_id"
-  parties |o--}o journal_lines : "party_id"
   parties ||--|o party_balances : "party_id"
   parties ||--|o party_opening_balances : "party_id"
   journal_entries |o--}o party_opening_balances : "journal_entry_id"
@@ -522,15 +532,15 @@ erDiagram
     qty fabric_kg
     int8 sales_order_line_id FK
   }
-  variants ||--}o variant_attribute_values : "variant_id"
-  attribute_values ||--}o variant_attribute_values : "attribute_value_id"
+  items ||--|o variants : "item_id"
+  item_categories |o--}o item_categories : "parent_id"
+  item_categories |o--}o items : "category_id"
   item_categories |o--}o products : "category_id"
   products ||--}o product_images : "product_id"
   attributes ||--}o attribute_values : "attribute_id"
-  item_categories |o--}o item_categories : "parent_id"
   products ||--}o variants : "product_id"
-  items ||--|o variants : "item_id"
-  item_categories |o--}o items : "category_id"
+  variants ||--}o variant_attribute_values : "variant_id"
+  attribute_values ||--}o variant_attribute_values : "attribute_value_id"
   product_sets ||--}o product_set_components : "set_id"
   variants ||--}o product_set_components : "variant_id"
   variants ||--}o boms : "variant_id"
@@ -540,8 +550,8 @@ erDiagram
   product_sets |o--}o prices : "set_id"
   products ||--}o custom_size_rates : "product_id"
   attribute_values ||--}o custom_size_rates : "fabric_value_id"
-  products ||--}o custom_size_specs : "product_id"
   variants ||--|o custom_size_specs : "variant_id"
+  products ||--}o custom_size_specs : "product_id"
   attribute_values ||--}o custom_size_specs : "fabric_value_id"
 ```
 
@@ -662,13 +672,13 @@ erDiagram
     int8 scanned_by FK
     timestamptz scanned_at
   }
-  stock_adjustments ||--}o stock_adjustment_lines : "stock_adjustment_id"
   locations ||--}o stock_movements : "location_id"
   stock_movements |o--|o stock_movements : "reverses_movement_id"
   locations ||--}o stock_balances : "location_id"
   locations |o--}o units : "location_id"
   units ||--}o unit_events : "unit_id"
   locations ||--}o stock_adjustments : "location_id"
+  stock_adjustments ||--}o stock_adjustment_lines : "stock_adjustment_id"
   stock_adjustment_lines ||--}o stock_adjustment_line_units : "line_id"
   units ||--}o stock_adjustment_line_units : "unit_id"
   locations ||--}o stock_counts : "location_id"
@@ -715,6 +725,8 @@ erDiagram
     doc_status status
     bool billed
     varchar supplier_challan_no
+    varchar allocation_basis
+    money_bdt charges_total
     text notes
     int8 confirmed_by FK
     timestamptz confirmed_at
@@ -727,6 +739,16 @@ erDiagram
     int8 purchase_order_line_id FK
     qty qty
     unit_cost provisional_rate
+    money_bdt landed_cost
+  }
+  grn_charges {
+    int8 id PK
+    int8 grn_id FK
+    varchar charge_type
+    varchar description
+    money_bdt amount
+    int8 paid_to_party_id FK
+    int8 paid_from_account_id FK
   }
   purchase_bills {
     int8 id PK
@@ -775,6 +797,8 @@ erDiagram
     varchar charge_type
     varchar description
     money_bdt amount
+    int8 paid_to_party_id FK
+    int8 paid_from_account_id FK
   }
   purchase_returns {
     int8 id PK
@@ -825,6 +849,7 @@ erDiagram
   purchase_orders |o--}o grns : "purchase_order_id"
   grns ||--}o grn_lines : "grn_id"
   purchase_order_lines |o--}o grn_lines : "purchase_order_line_id"
+  grns ||--}o grn_charges : "grn_id"
   purchase_bills ||--}o purchase_bill_grns : "purchase_bill_id"
   grns ||--}o purchase_bill_grns : "grn_id"
   purchase_bills ||--}o purchase_bill_lines : "purchase_bill_id"
@@ -837,7 +862,7 @@ erDiagram
   purchase_bills ||--}o payment_allocations : "purchase_bill_id"
 ```
 
-Links to other modules: `grn_lines.item_id` → `items`; `grns.confirmed_by` → `users`; `grns.location_id` → `locations`; `grns.party_id` → `parties`; `purchase_bill_lines.expense_account_id` → `accounts`; `purchase_bill_lines.item_id` → `items`; `purchase_bills.cancelled_by` → `users`; `purchase_bills.confirmed_by` → `users`; `purchase_bills.location_id` → `locations`; `purchase_bills.party_id` → `parties`; `purchase_order_lines.item_id` → `items`; `purchase_orders.party_id` → `parties`; `purchase_return_lines.item_id` → `items`; `purchase_returns.confirmed_by` → `users`; `purchase_returns.location_id` → `locations`; `purchase_returns.party_id` → `parties`; `supplier_payments.confirmed_by` → `users`; `supplier_payments.paid_from_account_id` → `accounts`; `supplier_payments.party_id` → `parties`.
+Links to other modules: `grn_charges.paid_from_account_id` → `accounts`; `grn_charges.paid_to_party_id` → `parties`; `grn_lines.item_id` → `items`; `grns.confirmed_by` → `users`; `grns.location_id` → `locations`; `grns.party_id` → `parties`; `purchase_bill_charges.paid_from_account_id` → `accounts`; `purchase_bill_charges.paid_to_party_id` → `parties`; `purchase_bill_lines.expense_account_id` → `accounts`; `purchase_bill_lines.item_id` → `items`; `purchase_bills.cancelled_by` → `users`; `purchase_bills.confirmed_by` → `users`; `purchase_bills.location_id` → `locations`; `purchase_bills.party_id` → `parties`; `purchase_order_lines.item_id` → `items`; `purchase_orders.party_id` → `parties`; `purchase_return_lines.item_id` → `items`; `purchase_returns.confirmed_by` → `users`; `purchase_returns.location_id` → `locations`; `purchase_returns.party_id` → `parties`; `supplier_payments.confirmed_by` → `users`; `supplier_payments.paid_from_account_id` → `accounts`; `supplier_payments.party_id` → `parties`.
 
 ## Production & outsourcing
 
@@ -1269,7 +1294,6 @@ erDiagram
     varchar section
     varchar cost_type
     date join_date
-    money_bdt overtime_rate
     text phone_encrypted
     text nid_encrypted
     varchar payment_method
@@ -1282,27 +1306,6 @@ erDiagram
     money_bdt monthly_salary
     date effective_from
     varchar reason
-  }
-  leave_types {
-    int8 id PK
-    varchar code
-    varchar name_en
-    varchar name_bn
-    bool is_paid
-  }
-  attendance_months {
-    int8 id PK
-    int8 employee_id FK
-    int8 period_id FK
-    int2 working_days
-    numeric unpaid_absent_days
-    numeric overtime_hours
-    text notes
-  }
-  attendance_leaves {
-    int8 attendance_month_id PK,FK
-    int8 leave_type_id PK,FK
-    numeric days
   }
   festival_bonuses {
     int8 id PK
@@ -1348,7 +1351,6 @@ erDiagram
     uuid public_id
     varchar doc_no
     int8 period_id FK
-    int2 salary_divisor
     doc_status status
     money_bdt gross_total
     money_bdt net_total
@@ -1362,15 +1364,12 @@ erDiagram
     int8 employee_id FK
     varchar cost_type
     money_bdt monthly_salary
-    numeric unpaid_absent_days
-    money_bdt absence_deduction
-    numeric overtime_hours
-    money_bdt overtime_rate
     money_bdt overtime_amount
     money_bdt bonus_amount
     money_bdt advance_recovery
     money_bdt net_pay
     money_bdt paid_amount
+    varchar notes
   }
   salary_payments {
     int8 id PK
@@ -1381,9 +1380,6 @@ erDiagram
     int8 journal_entry_id FK
   }
   employees ||--}o salary_history : "employee_id"
-  employees ||--}o attendance_months : "employee_id"
-  attendance_months ||--}o attendance_leaves : "attendance_month_id"
-  leave_types ||--}o attendance_leaves : "leave_type_id"
   festival_bonuses ||--}o festival_bonus_lines : "festival_bonus_id"
   employees ||--}o festival_bonus_lines : "employee_id"
   employees ||--}o advances : "employee_id"
@@ -1394,7 +1390,7 @@ erDiagram
   payroll_lines |o--}o advance_instalments : "payroll_line_id"
 ```
 
-Links to other modules: `advance_instalments.period_id` → `periods`; `advances.confirmed_by` → `users`; `advances.first_period_id` → `periods`; `advances.paid_from_account_id` → `accounts`; `attendance_months.period_id` → `periods`; `employees.user_id` → `users`; `festival_bonuses.period_id` → `periods`; `payroll_runs.confirmed_by` → `users`; `payroll_runs.period_id` → `periods`; `salary_payments.journal_entry_id` → `journal_entries`; `salary_payments.paid_from_account_id` → `accounts`.
+Links to other modules: `advance_instalments.period_id` → `periods`; `advances.confirmed_by` → `users`; `advances.first_period_id` → `periods`; `advances.paid_from_account_id` → `accounts`; `employees.user_id` → `users`; `festival_bonuses.period_id` → `periods`; `payroll_runs.confirmed_by` → `users`; `payroll_runs.period_id` → `periods`; `salary_payments.journal_entry_id` → `journal_entries`; `salary_payments.paid_from_account_id` → `accounts`.
 
 ## Assets & transfer
 

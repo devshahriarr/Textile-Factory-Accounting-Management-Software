@@ -82,14 +82,14 @@ INSERT INTO parties (code, name_en, party_type) VALUES ('P-T2','No category','cu
 expect_fail "payroll net pay must match its parts" "
 INSERT INTO employees (code, name_en, section, cost_type, join_date) VALUES ('E-T1','Worker','sewing','production','2025-01-01');
 INSERT INTO payroll_runs (period_id) VALUES (2);
-INSERT INTO payroll_lines (payroll_run_id, employee_id, cost_type, monthly_salary, absence_deduction, overtime_amount, advance_recovery, net_pay)
-VALUES (currval(pg_get_serial_sequence('payroll_runs','id')), currval(pg_get_serial_sequence('employees','id')), 'production', 15000, 1000, 800, 500, 15000);" "payroll_lines_check"
+INSERT INTO payroll_lines (payroll_run_id, employee_id, cost_type, monthly_salary, overtime_amount, advance_recovery, net_pay)
+VALUES (currval(pg_get_serial_sequence('payroll_runs','id')), currval(pg_get_serial_sequence('employees','id')), 'production', 15000, 800, 500, 16000);" "payroll_lines_check"
 
-expect_ok "payroll example from SRS AT-11 (net 14,300) is accepted" "
+expect_ok "salary 15,000 + overtime 800 - advance 500 = net 15,300 is accepted" "
 INSERT INTO employees (code, name_en, section, cost_type, join_date) VALUES ('E-T2','Worker 2','sewing','production','2025-01-01');
 INSERT INTO payroll_runs (period_id) VALUES (2);
-INSERT INTO payroll_lines (payroll_run_id, employee_id, cost_type, monthly_salary, unpaid_absent_days, absence_deduction, overtime_hours, overtime_rate, overtime_amount, advance_recovery, net_pay)
-VALUES (currval(pg_get_serial_sequence('payroll_runs','id')), currval(pg_get_serial_sequence('employees','id')), 'production', 15000, 2, 1000, 10, 80, 800, 500, 14300);"
+INSERT INTO payroll_lines (payroll_run_id, employee_id, cost_type, monthly_salary, overtime_amount, advance_recovery, net_pay)
+VALUES (currval(pg_get_serial_sequence('payroll_runs','id')), currval(pg_get_serial_sequence('employees','id')), 'production', 15000, 800, 500, 15300);"
 
 expect_fail "only one open trip per vehicle" "
 INSERT INTO locations (code, name_en, kind) VALUES ('VAN1','Van 1','vehicle');
@@ -98,5 +98,43 @@ INSERT INTO van_trips (trip_date, vehicle_id, salesman_id) VALUES ('2026-12-13',
 INSERT INTO van_trips (trip_date, vehicle_id, salesman_id) VALUES ('2026-12-13', currval(pg_get_serial_sequence('vehicles','id')), 1);" "van_trips_one_open"
 
 echo
+
+# Access: System Admin is unrestricted; only a System Admin restricts others
+$PSQL <<'SQL' >/dev/null
+INSERT INTO roles (name, is_system) VALUES ('system_admin', true), ('owner', true);
+INSERT INTO permissions (name, module) VALUES ('sales.invoice.cancel','sales');
+INSERT INTO model_has_roles (role_id, model_type, model_id)
+  SELECT r.id, 'App\Models\User', u.id FROM roles r, users u
+  WHERE (r.name, u.username) IN (('system_admin','t_admin'), ('owner','t_owner'));
+INSERT INTO role_has_permissions (permission_id, role_id) SELECT p.id, r.id FROM permissions p, roles r;
+SQL
+
+expect_ok "System Admin can switch off a permission for the owner" "
+INSERT INTO user_permission_denials (user_id, permission_id, denied_by)
+SELECT (SELECT id FROM users WHERE username='t_owner'), id, (SELECT id FROM users WHERE username='t_admin')
+FROM permissions WHERE name='sales.invoice.cancel';"
+
+expect_fail "the owner cannot restrict anyone" "
+DELETE FROM user_permission_denials;
+INSERT INTO user_permission_denials (user_id, permission_id, denied_by)
+SELECT (SELECT id FROM users WHERE username='t_owner'), id, (SELECT id FROM users WHERE username='t_owner')
+FROM permissions WHERE name='sales.invoice.cancel';" "NOT_SYSTEM_ADMIN"
+
+expect_fail "a System Admin cannot be restricted" "
+INSERT INTO user_permission_denials (user_id, permission_id, denied_by)
+SELECT (SELECT id FROM users WHERE username='t_admin'), id, (SELECT id FROM users WHERE username='t_admin')
+FROM permissions WHERE name='sales.invoice.cancel';" "SYSTEM_ADMIN_UNRESTRICTED"
+
+expect_fail "System Admin role keeps every permission" "
+DELETE FROM role_has_permissions WHERE role_id = (SELECT id FROM roles WHERE name='system_admin');" "SYSTEM_ADMIN_UNRESTRICTED"
+
+expect_ok "owner role permissions can be removed" "
+DELETE FROM role_has_permissions WHERE role_id = (SELECT id FROM roles WHERE name='owner');"
+
+expect_fail "a GRN charge must be paid now or owed to a transporter" "
+INSERT INTO parties (code, name_en, party_type) VALUES ('S-T1','Fabric supplier','supplier');
+INSERT INTO grns (doc_date, party_id, location_id) VALUES ('2026-12-13', currval(pg_get_serial_sequence('parties','id')), 1);
+INSERT INTO grn_charges (grn_id, charge_type, amount) VALUES (currval(pg_get_serial_sequence('grns','id')), 'transport', 1200);" "grn_charges_check"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

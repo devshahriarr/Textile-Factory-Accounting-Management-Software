@@ -219,6 +219,51 @@ paths:
         '200': { description: Updated }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationError' }
+  /users/{id}/restrictions:
+    parameters: [ { $ref: '#/components/parameters/PublicId' } ]
+    get:
+      tags: [Users & roles]
+      summary: Permissions switched off for this user
+      x-permission: access.permission.restrict
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/PermissionDenial' }
+    put:
+      tags: [Users & roles]
+      summary: Replace the list of permissions switched off for this user
+      description: >-
+        System Admin only. Works on any user, including Owner, except another System
+        Admin (SYSTEM_ADMIN_UNRESTRICTED). Takes effect on the user's next request;
+        their cached permissions are cleared.
+      x-permission: access.permission.restrict
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [denied]
+              properties:
+                denied:
+                  type: array
+                  items:
+                    type: object
+                    required: [permission]
+                    properties:
+                      permission: { type: string }
+                      reason: { type: string, maxLength: 255 }
+      responses:
+        '200': { description: Updated }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
   /users/{id}/reset-password:
     post:
       tags: [Users & roles]
@@ -282,6 +327,9 @@ paths:
     patch:
       tags: [Users & roles]
       summary: Change the permissions of a role
+      description: >-
+        System Admin only. Any role can be changed, Owner included, except system_admin,
+        which always keeps every permission (SYSTEM_ADMIN_UNRESTRICTED).
       x-permission: access.role.update
       parameters: [ { $ref: '#/components/parameters/PublicId' } ]
       requestBody:
@@ -1793,6 +1841,14 @@ components:
         locale: { $ref: '#/components/schemas/Locale' }
         roles: { type: array, items: { type: string } }
         direct_permissions: { type: array, items: { type: string } }
+        denied_permissions:
+          type: array
+          items: { type: string }
+          description: Permissions a System Admin switched off for this user.
+        effective_permissions:
+          type: array
+          items: { type: string }
+          description: Role and direct permissions minus denied ones.
         is_active: { type: boolean }
         last_login_at: { type: [string, 'null'], format: date-time }
         lock_version: { type: integer }
@@ -1810,6 +1866,13 @@ components:
           type: object
           additionalProperties: { type: string, enum: [own, all] }
         is_active: { type: boolean }
+    PermissionDenial:
+      type: object
+      properties:
+        permission: { type: string }
+        reason: { type: string }
+        denied_by: { type: string }
+        denied_at: { type: string, format: date-time }
     Role:
       type: object
       properties:
@@ -2063,6 +2126,27 @@ components:
               purchase_order_line_id: { type: string, format: uuid }
               qty: { $ref: '#/components/schemas/Qty' }
               provisional_rate: { $ref: '#/components/schemas/Money' }
+        allocation_basis:
+          type: string
+          enum: [qty, value]
+          default: qty
+          description: How charges are spread over the lines as landed cost (qty = by kg).
+        charges:
+          type: array
+          description: >-
+            Transport and loading paid when the goods arrive. Added to the stock cost of
+            the lines. Give paid_from_account for cash paid now, or paid_to_party_id for a
+            transporter paid later; exactly one.
+          items: { $ref: '#/components/schemas/InwardCharge' }
+    InwardCharge:
+      type: object
+      required: [charge_type, amount]
+      properties:
+        charge_type: { type: string, enum: [transport, loading, other] }
+        description: { type: string }
+        amount: { $ref: '#/components/schemas/Money' }
+        paid_from_account: { type: string, description: 'Cash/bank account code, e.g. 1110' }
+        paid_to_party_id: { type: string, format: uuid, description: Transporter (a supplier party) }
     PurchaseBillInput:
       type: object
       required: [party_id, doc_date, lines]
@@ -2089,13 +2173,10 @@ components:
               rate: { $ref: '#/components/schemas/Money' }
         charges:
           type: array
-          items:
-            type: object
-            required: [charge_type, amount]
-            properties:
-              charge_type: { type: string, enum: [transport, loading, other] }
-              description: { type: string }
-              amount: { $ref: '#/components/schemas/Money' }
+          description: >-
+            Charges on the supplier's bill. Leave both payment fields empty when the
+            supplier bills the transport; set one when it was paid or is owed elsewhere.
+          items: { $ref: '#/components/schemas/InwardCharge' }
     PurchaseReturnInput:
       type: object
       required: [party_id, doc_date, location, lines]

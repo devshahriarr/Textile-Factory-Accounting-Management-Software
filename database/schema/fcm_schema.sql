@@ -115,6 +115,17 @@ CREATE TABLE role_default_scopes (
   PRIMARY KEY (role_id, permission_id)
 );
 
+-- Permissions switched off for one user, even if a role grants them.
+-- Set only by a System Admin; a System Admin can never be restricted (trigger below).
+CREATE TABLE user_permission_denials (
+  user_id       bigint NOT NULL REFERENCES users(id),
+  permission_id bigint NOT NULL REFERENCES permissions(id),
+  reason        varchar(255),
+  denied_by     bigint NOT NULL REFERENCES users(id),
+  denied_at     timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, permission_id)
+);
+
 -- optional IP allowlist per role (BR-AUT-10)
 CREATE TABLE role_ip_allowlist (
   id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -321,7 +332,6 @@ CREATE TABLE employees (
                      CHECK (section IN ('cutting','sewing','packaging','store','office','sales','driver')),
   cost_type          varchar(15) NOT NULL CHECK (cost_type IN ('production','admin','selling')),
   join_date          date NOT NULL,
-  overtime_rate      money_bdt NOT NULL DEFAULT 0 CHECK (overtime_rate >= 0),   -- per hour
   phone_encrypted    text,
   nid_encrypted      text,
   payment_method     varchar(10) NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash','bank','bkash','nagad')),
@@ -849,6 +859,8 @@ CREATE TABLE grns (
   status            doc_status NOT NULL DEFAULT 'draft',
   billed            boolean NOT NULL DEFAULT false,
   supplier_challan_no varchar(40),
+  allocation_basis  varchar(5) NOT NULL DEFAULT 'qty' CHECK (allocation_basis IN ('value','qty')),  -- qty = by kg
+  charges_total     money_bdt NOT NULL DEFAULT 0,
   notes             text,
   lock_version      int NOT NULL DEFAULT 0,
   created_by        bigint REFERENCES users(id),
@@ -867,7 +879,22 @@ CREATE TABLE grn_lines (
   purchase_order_line_id bigint REFERENCES purchase_order_lines(id),
   qty                   qty NOT NULL CHECK (qty > 0),             -- in stock_uom
   provisional_rate      unit_cost NOT NULL CHECK (provisional_rate >= 0),
+  landed_cost           money_bdt NOT NULL DEFAULT 0 CHECK (landed_cost >= 0),   -- share of grn_charges
   UNIQUE (grn_id, line_no)
+);
+
+-- Transport and other costs of bringing goods in, recorded when they arrive.
+-- Added to the stock cost of the GRN lines (landed cost). Paid in cash on the
+-- spot (paid_from_account_id) or owed to a transporter party (paid_to_party_id).
+CREATE TABLE grn_charges (
+  id                   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  grn_id               bigint NOT NULL REFERENCES grns(id),
+  charge_type          varchar(15) NOT NULL CHECK (charge_type IN ('transport','loading','other')),
+  description          varchar(255),
+  amount               money_bdt NOT NULL CHECK (amount > 0),
+  paid_to_party_id     bigint REFERENCES parties(id),     -- transporter, if on credit
+  paid_from_account_id bigint REFERENCES accounts(id),    -- cash/bank/bKash, if paid now
+  CHECK (num_nonnulls(paid_to_party_id, paid_from_account_id) = 1)
 );
 
 CREATE TABLE purchase_bills (
@@ -929,7 +956,9 @@ CREATE TABLE purchase_bill_charges (
   purchase_bill_id  bigint NOT NULL REFERENCES purchase_bills(id),
   charge_type       varchar(15) NOT NULL CHECK (charge_type IN ('transport','loading','other')),
   description       varchar(255),
-  amount            money_bdt NOT NULL CHECK (amount > 0)
+  amount            money_bdt NOT NULL CHECK (amount > 0),
+  paid_to_party_id  bigint REFERENCES parties(id),   -- null = on the supplier's bill
+  paid_from_account_id bigint REFERENCES accounts(id) -- set when paid in cash at once
 );
 
 CREATE TABLE purchase_returns (
@@ -1478,35 +1507,8 @@ CREATE TABLE salary_history (
   UNIQUE (employee_id, effective_from)
 );
 
-CREATE TABLE leave_types (
-  id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  code      varchar(10) NOT NULL UNIQUE,
-  name_en   varchar(60) NOT NULL,
-  name_bn   varchar(60),
-  is_paid   boolean NOT NULL
-);
-
-CREATE TABLE attendance_months (
-  id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  employee_id      bigint NOT NULL REFERENCES employees(id),
-  period_id        bigint NOT NULL REFERENCES periods(id),
-  working_days     smallint NOT NULL CHECK (working_days BETWEEN 0 AND 31),
-  unpaid_absent_days numeric(4,1) NOT NULL DEFAULT 0 CHECK (unpaid_absent_days >= 0),
-  overtime_hours   numeric(6,2) NOT NULL DEFAULT 0 CHECK (overtime_hours >= 0),
-  notes            text,
-  created_by       bigint REFERENCES users(id),
-  updated_by       bigint REFERENCES users(id),
-  created_at       timestamptz NOT NULL DEFAULT now(),
-  updated_at       timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (employee_id, period_id)
-);
-
-CREATE TABLE attendance_leaves (
-  attendance_month_id bigint NOT NULL REFERENCES attendance_months(id),
-  leave_type_id       bigint NOT NULL REFERENCES leave_types(id),
-  days                numeric(4,1) NOT NULL CHECK (days > 0),
-  PRIMARY KEY (attendance_month_id, leave_type_id)
-);
+-- Version 1 keeps no attendance or leave records: salary is recorded as paid,
+-- with no absence or late deductions.
 
 CREATE TABLE festival_bonuses (
   id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -1563,7 +1565,6 @@ CREATE TABLE payroll_runs (
   public_id     uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
   doc_no        varchar(20) UNIQUE,
   period_id     bigint NOT NULL REFERENCES periods(id),
-  salary_divisor smallint NOT NULL DEFAULT 30 CHECK (salary_divisor BETWEEN 26 AND 31),
   status        doc_status NOT NULL DEFAULT 'draft',
   gross_total   money_bdt NOT NULL DEFAULT 0,
   net_total     money_bdt NOT NULL DEFAULT 0,
@@ -1581,18 +1582,15 @@ CREATE TABLE payroll_lines (
   payroll_run_id   bigint NOT NULL REFERENCES payroll_runs(id),
   employee_id      bigint NOT NULL REFERENCES employees(id),
   cost_type        varchar(15) NOT NULL CHECK (cost_type IN ('production','admin','selling')),
-  monthly_salary   money_bdt NOT NULL,
-  unpaid_absent_days numeric(4,1) NOT NULL DEFAULT 0,
-  absence_deduction money_bdt NOT NULL DEFAULT 0,
-  overtime_hours   numeric(6,2) NOT NULL DEFAULT 0,
-  overtime_rate    money_bdt NOT NULL DEFAULT 0,
-  overtime_amount  money_bdt NOT NULL DEFAULT 0,
-  bonus_amount     money_bdt NOT NULL DEFAULT 0,
-  advance_recovery money_bdt NOT NULL DEFAULT 0,
+  monthly_salary   money_bdt NOT NULL,              -- from salary_history, editable before confirm
+  overtime_amount  money_bdt NOT NULL DEFAULT 0 CHECK (overtime_amount >= 0),   -- typed as an amount; no hours kept
+  bonus_amount     money_bdt NOT NULL DEFAULT 0 CHECK (bonus_amount >= 0),
+  advance_recovery money_bdt NOT NULL DEFAULT 0 CHECK (advance_recovery >= 0),
   net_pay          money_bdt NOT NULL CHECK (net_pay >= 0),
   paid_amount      money_bdt NOT NULL DEFAULT 0,
+  notes            varchar(255),
   UNIQUE (payroll_run_id, employee_id),
-  CHECK (net_pay = monthly_salary - absence_deduction + overtime_amount + bonus_amount - advance_recovery)
+  CHECK (net_pay = monthly_salary + overtime_amount + bonus_amount - advance_recovery)
 );
 
 CREATE TABLE salary_payments (
@@ -1916,7 +1914,45 @@ CREATE TRIGGER trg_stock_movements_append_only BEFORE UPDATE OR DELETE ON stock_
 CREATE TRIGGER trg_unit_events_append_only     BEFORE UPDATE OR DELETE ON unit_events     FOR EACH ROW EXECUTE FUNCTION fcm_append_only();
 CREATE TRIGGER trg_audit_logs_append_only      BEFORE UPDATE OR DELETE ON audit_logs      FOR EACH ROW EXECUTE FUNCTION fcm_append_only();
 
--- 4. Application role: no DDL, and no TRUNCATE on the append-only tables
+-- 4. System Admin is never restricted, and only a System Admin restricts others
+CREATE FUNCTION fcm_is_system_admin(p_user bigint) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM model_has_roles mr JOIN roles r ON r.id = mr.role_id
+                 WHERE mr.model_id = p_user AND mr.model_type = 'App\Models\User'
+                   AND r.name = 'system_admin');
+$$;
+
+CREATE FUNCTION fcm_check_permission_denial() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF fcm_is_system_admin(NEW.user_id) THEN
+    RAISE EXCEPTION 'SYSTEM_ADMIN_UNRESTRICTED: a System Admin cannot be restricted'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NOT fcm_is_system_admin(NEW.denied_by) THEN
+    RAISE EXCEPTION 'NOT_SYSTEM_ADMIN: only a System Admin can restrict a user'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trg_user_permission_denials_check
+  BEFORE INSERT OR UPDATE ON user_permission_denials
+  FOR EACH ROW EXECUTE FUNCTION fcm_check_permission_denial();
+
+CREATE FUNCTION fcm_keep_system_admin_permissions() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM roles WHERE id = OLD.role_id AND name = 'system_admin') THEN
+    RAISE EXCEPTION 'SYSTEM_ADMIN_UNRESTRICTED: System Admin keeps every permission'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN OLD;
+END $$;
+CREATE TRIGGER trg_role_has_permissions_keep_admin
+  BEFORE DELETE ON role_has_permissions
+  FOR EACH ROW EXECUTE FUNCTION fcm_keep_system_admin_permissions();
+
+-- 5. Application role: no DDL, and no TRUNCATE on the append-only tables
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fcm_app') THEN

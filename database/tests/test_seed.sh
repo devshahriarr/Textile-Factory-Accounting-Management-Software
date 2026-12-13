@@ -36,8 +36,14 @@ check "account group matches the code's first digit" \
 check "four cash/bank accounts" "select count(*) from accounts where cash_kind is not null" 4
 check "a number series per document type" "select count(*) from number_series" 27
 check "six system roles" "select count(*) from roles where is_system" 6
-check "owner has every permission" \
+check "System Admin has every permission" \
   "select count(*) from permissions p where not exists (select 1 from role_has_permissions x
+     join roles r on r.id = x.role_id where r.name = 'system_admin' and x.permission_id = p.id)" 0
+check "owner cannot change roles, restrict users or change settings" \
+  "select count(*) from role_has_permissions x join roles r on r.id = x.role_id join permissions p on p.id = x.permission_id
+   where r.name = 'owner' and p.name in ('access.role.update','access.permission.restrict','settings.manage')" 0
+check "owner has every business permission" \
+  "select count(*) from permissions p where p.module not in ('access','dashboard') and not exists (select 1 from role_has_permissions x
      join roles r on r.id = x.role_id where r.name = 'owner' and x.permission_id = p.id)" 0
 check "accounts executive cannot approve, cancel or override" \
   "select count(*) from role_has_permissions x join roles r on r.id = x.role_id join permissions p on p.id = x.permission_id

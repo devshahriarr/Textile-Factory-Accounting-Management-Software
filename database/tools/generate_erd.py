@@ -13,7 +13,7 @@ from collections import defaultdict
 
 MODULES = {
     "Access": ["users", "roles", "permissions", "model_has_roles", "model_has_permissions",
-               "role_has_permissions", "permission_scopes", "role_default_scopes", "role_ip_allowlist",
+               "role_has_permissions", "permission_scopes", "role_default_scopes", "user_permission_denials", "role_ip_allowlist",
                "login_attempts"],
     "Core & audit": ["companies", "settings", "fiscal_years", "periods", "number_series", "attachments",
                      "notifications", "print_templates", "audit_logs", "approval_requests"],
@@ -27,7 +27,7 @@ MODULES = {
     "Inventory & units": ["locations", "stock_movements", "stock_balances", "units", "unit_serial_counters",
                           "unit_events", "stock_adjustments", "stock_adjustment_lines",
                           "stock_adjustment_line_units", "stock_counts", "stock_count_lines", "stock_count_scans"],
-    "Purchase": ["purchase_orders", "purchase_order_lines", "grns", "grn_lines", "purchase_bills",
+    "Purchase": ["purchase_orders", "purchase_order_lines", "grns", "grn_lines", "grn_charges", "purchase_bills",
                  "purchase_bill_grns", "purchase_bill_lines", "purchase_bill_charges", "purchase_returns",
                  "purchase_return_lines", "supplier_payments", "payment_allocations"],
     "Production & outsourcing": ["material_issues", "material_issue_lines", "production_entries",
@@ -39,7 +39,7 @@ MODULES = {
                     "delivery_challan_lines", "sales_returns", "sales_return_lines", "sales_return_line_units",
                     "customer_receipts", "receipt_allocations", "whatsapp_shares", "vehicles", "van_trips",
                     "van_trip_movements"],
-    "Payroll": ["employees", "salary_history", "leave_types", "attendance_months", "attendance_leaves",
+    "Payroll": ["employees", "salary_history",
                 "festival_bonuses", "festival_bonus_lines", "advances", "advance_instalments", "payroll_runs",
                 "payroll_lines", "salary_payments"],
     "Assets & transfer": ["asset_classes", "assets", "depreciation_runs", "depreciation_lines", "asset_disposals",
