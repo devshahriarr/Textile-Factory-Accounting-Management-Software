@@ -1,0 +1,27 @@
+# Secrets and local config: never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Office temporary lock files (created while a document is open)
+~$*
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Dependencies and build output (added for Sprint 0)
+node_modules/
+vendor/
+.next/
+dist/
+coverage/
+
+# Logs
+*.log
